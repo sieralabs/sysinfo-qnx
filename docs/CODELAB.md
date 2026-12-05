@@ -148,6 +148,7 @@ From the repository root:
 cd qtop
 cargo build --release --target x86_64-pc-qnx
 scp ../target/x86_64-pc-qnx/release/qtop "$QNX_SSH_TARGET:/data/tmp/qtop"
+scp ../target/x86_64-pc-qnx/release/qnx-demo-busy "$QNX_SSH_TARGET:/data/tmp/qnx-demo-busy"
 ssh "$QNX_SSH_TARGET" /data/tmp/qtop
 ```
 
@@ -159,7 +160,7 @@ ssh "$QNX_SSH_TARGET" /data/tmp/qtop --once
 
 The display contains these panes at once:
 
-- OS name/version, kernel, host name, architecture, and uptime;
+- OS name/version, host name, and uptime;
 - global CPU use and RAM use;
 - one bar per CPU core;
 - processes sorted by CPU use;
@@ -175,7 +176,13 @@ Start a CPU consumer on the target. If `qnx/post_start.custom` installed the dem
 ssh "$QNX_SSH_TARGET" 'on -p 20 sh -c "while :; do :; done" &'
 ```
 
-For the scheduling-policy part of the demo, use the SCHED_FIFO busy-loop helper built by the project rather than a shell loop. Then watch:
+For the scheduling-policy part of the demo, use the SCHED_FIFO busy-loop helper built by the project rather than a shell loop:
+
+```sh
+ssh "$QNX_SSH_TARGET" '/data/tmp/qnx-demo-busy &'
+```
+
+Then watch:
 
 1. one per-core CPU bar rises toward 100%;
 2. the process table shows the busy process near the top;
@@ -185,7 +192,7 @@ For the scheduling-policy part of the demo, use the SCHED_FIFO busy-loop helper 
 Stop the demo process after recording:
 
 ```sh
-ssh "$QNX_SSH_TARGET" 'slay busy-loop || true'
+ssh "$QNX_SSH_TARGET" 'slay qnx-demo-busy || true'
 ```
 
 ## 11. Truth-check the values

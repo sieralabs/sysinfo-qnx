@@ -1,0 +1,28 @@
+// Take a look at the license at the top of the repository in the LICENSE file.
+
+use std::hint::spin_loop;
+
+fn main() {
+    if !set_fifo_priority() {
+        eprintln!("qnx-demo-busy: failed to enable SCHED_FIFO priority 20");
+        std::process::exit(1);
+    }
+    loop {
+        spin_loop();
+    }
+}
+
+#[cfg(target_os = "qnx")]
+fn set_fifo_priority() -> bool {
+    unsafe {
+        let param = libc::sched_param { sched_priority: 20 };
+        libc::sched_setscheduler(0, libc::SCHED_FIFO, &param) == 0
+    }
+}
+
+#[cfg(not(target_os = "qnx"))]
+fn set_fifo_priority() -> bool {
+    // The helper is only intended for the QNX demo target. Let host builds
+    // compile without pretending that the scheduler transition succeeded.
+    false
+}
