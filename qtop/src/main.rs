@@ -44,7 +44,6 @@ fn main() {
         return;
     }
 
-    print!("\x1b[?25l");
     loop {
         let started = Instant::now();
         system.refresh_all();
