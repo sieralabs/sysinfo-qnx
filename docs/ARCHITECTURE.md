@@ -60,7 +60,7 @@ The implementation is read-only except for the public `kill` API, which uses the
 |---|---|---|
 | PID list | numeric entries in `/proc` | non-numeric entries such as `boot`, `mount`, and `vm` are ignored |
 | parent, UID, GID, thread count, times | `DCMD_PROC_INFO` | real and effective IDs come from `uid/gid` and `euid/egid` |
-| executable | `/proc/<pid>/exefile` | read as a symlink, with a NUL-trimmed byte fallback |
+| executable | `/proc/<pid>/exefile` | NUL-trimmed path bytes, with symlink-target tolerance |
 | command line | `/proc/<pid>/cmdline` | NUL-separated arguments, including empty interior arguments |
 | resident memory | `as_stats.rss` in `/proc/<pid>/vmstat` | page count converted with `_SC_PAGESIZE` |
 | virtual memory | `as_stats.map_size` in `/proc/<pid>/vmstat` | page count converted with `_SC_PAGESIZE` |

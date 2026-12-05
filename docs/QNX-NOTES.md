@@ -105,7 +105,7 @@ The hexadecimal values for `map_size` and `rss` are page counts, not byte counts
 
 `/proc/<pid>/cmdline` is a sequence of NUL-terminated arguments. The parser removes only the final terminator entry; empty arguments inside the command line are preserved.
 
-`/proc/<pid>/exefile` is normally a symlink to the executable path. The backend reads the symlink target first. It also keeps a byte-reading fallback that trims a trailing NUL and uses Unix `OsString` semantics so non-UTF-8 paths are not lost.
+`/proc/<pid>/exefile` is a procfs text file containing the executable path, not a Linux-style symlink. The backend reads its bytes and trims a trailing NUL, using Unix `OsString` semantics so non-UTF-8 paths are not lost; it also tolerates platforms where the entry is implemented as a symlink.
 
 The process name is derived from the basename of argv zero when available, with the executable basename as fallback. QNX does not provide a separate bounded process-name field in `ProcfsInfo`.
 
