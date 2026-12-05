@@ -1,13 +1,13 @@
-From 085b7bf9ab443d297f6a95f3ec9eda2fd850102a Mon Sep 17 00:00:00 2001
+From 8676fad73ccaf3784c049224913bf9ebe3402388 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:16:54 +0000
 Subject: [PATCH] qnx: add disks and networks backends
 
 ---
  src/unix/network_helper.rs |  14 +-
- src/unix/qnx/disk.rs       | 282 ++++++++++++++++++++++++++++++++++---
- src/unix/qnx/network.rs    | 272 ++++++++++++++++++++++++++++++++---
- 3 files changed, 526 insertions(+), 42 deletions(-)
+ src/unix/qnx/disk.rs       | 289 ++++++++++++++++++++++++++++++++++---
+ src/unix/qnx/network.rs    | 272 +++++++++++++++++++++++++++++++---
+ 3 files changed, 533 insertions(+), 42 deletions(-)
 
 diff --git a/src/unix/network_helper.rs b/src/unix/network_helper.rs
 index c36fd587..9c1fdda1 100644
@@ -49,7 +49,7 @@ index c36fd587..9c1fdda1 100644
  unsafe fn parse_interface_address(ifap: &libc::ifaddrs) -> Option<MacAddr> {
      let sock_addr = ifap.ifa_addr;
 diff --git a/src/unix/qnx/disk.rs b/src/unix/qnx/disk.rs
-index 82250065..d604a9fc 100644
+index 82250065..69ae7335 100644
 --- a/src/unix/qnx/disk.rs
 +++ b/src/unix/qnx/disk.rs
 @@ -1,51 +1,76 @@
@@ -77,7 +77,7 @@ index 82250065..d604a9fc 100644
 +    total_space: u64,
 +    available_space: u64,
 +    pub(crate) file_system: OsString,
-+    owner_pids: Vec<i32>,
++    registration: Option<String>,
 +    is_network: bool,
 +    is_read_only: bool,
  }
@@ -94,7 +94,7 @@ index 82250065..d604a9fc 100644
 +            total_space: 0,
 +            available_space: 0,
 +            file_system: OsString::new(),
-+            owner_pids: Vec::new(),
++            registration: None,
 +            is_network: false,
 +            is_read_only: false,
          }
@@ -160,7 +160,7 @@ index 82250065..d604a9fc 100644
          true
      }
  
-@@ -67,14 +97,64 @@ impl DiskInner {
+@@ -67,14 +97,63 @@ impl DiskInner {
  
  impl crate::unix::DisksInner {
      pub(crate) fn new() -> Result<Self, Error> {
@@ -195,8 +195,7 @@ index 82250065..d604a9fc 100644
 +                .iter()
 +                .position(|disk| disk.inner.mount_point == mount_point)
 +            {
-+                let unchanged = self.disks[position].inner.owner_pids.first()
-+                    == mount_entry.owner_pids.first()
++                let unchanged = self.disks[position].inner.registration == mount_entry.registration
 +                    && self.disks[position].inner.is_network == is_network;
 +                if unchanged {
 +                    self.disks[position].inner.refresh_specifics(refresh_kind);
@@ -204,7 +203,7 @@ index 82250065..d604a9fc 100644
 +                    self.disks.remove(position);
 +                    if let Some(disk) = new_disk(
 +                        mount_point,
-+                        mount_entry.owner_pids,
++                        mount_entry.registration,
 +                        is_network,
 +                        refresh_kind,
 +                    ) {
@@ -213,7 +212,7 @@ index 82250065..d604a9fc 100644
 +                }
 +            } else if let Some(disk) = new_disk(
 +                mount_point,
-+                mount_entry.owner_pids,
++                mount_entry.registration,
 +                is_network,
 +                refresh_kind,
 +            ) {
@@ -228,7 +227,7 @@ index 82250065..d604a9fc 100644
      }
  
      pub(crate) fn list(&self) -> &[Disk] {
-@@ -85,3 +165,169 @@ impl crate::unix::DisksInner {
+@@ -85,3 +164,177 @@ impl crate::unix::DisksInner {
          &mut self.disks
      }
  }
@@ -246,7 +245,7 @@ index 82250065..d604a9fc 100644
 +
 +fn new_disk(
 +    mount_point: PathBuf,
-+    owner_pids: Vec<i32>,
++    registration: Option<String>,
 +    is_network: bool,
 +    refresh_kind: DiskRefreshKind,
 +) -> Option<Disk> {
@@ -264,7 +263,7 @@ index 82250065..d604a9fc 100644
 +        total_space: 0,
 +        available_space: 0,
 +        file_system: c_buf_to_os_string(&probe.f_basetype),
-+        owner_pids,
++        registration,
 +        is_network,
 +        is_read_only: false,
 +    };
@@ -304,6 +303,7 @@ index 82250065..d604a9fc 100644
 +struct MountEntry {
 +    path: PathBuf,
 +    owner_pids: Vec<i32>,
++    registration: Option<String>,
 +}
 +
 +impl MountEntry {
@@ -320,6 +320,7 @@ index 82250065..d604a9fc 100644
 +    let mut out = vec![MountEntry {
 +        path: PathBuf::from("/"),
 +        owner_pids: Vec::new(),
++        registration: None,
 +    }];
 +    scan_proc_mount(Path::new("/proc/mount"), PathBuf::from("/"), &mut out, 0);
 +    out.sort_by(|a, b| a.path.cmp(&b.path));
@@ -340,14 +341,20 @@ index 82250065..d604a9fc 100644
 +    // resource-manager registrations for the pathname represented by their
 +    // parent directory. Named entries only form the path hierarchy; they are
 +    // mount points themselves when they contain at least one numeric child.
-+    let owner_pids = entries
-+        .iter()
-+        .filter_map(|entry| numeric_mount_owner(entry.file_name().as_encoded_bytes()))
-+        .collect::<Vec<_>>();
++    let mut owner_pids = Vec::new();
++    let mut registrations = Vec::new();
++    for entry in &entries {
++        let bytes = entry.file_name().as_encoded_bytes().to_vec();
++        if let Some(owner) = numeric_mount_owner(&bytes) {
++            owner_pids.push(owner);
++            registrations.push(String::from_utf8_lossy(&bytes).into_owned());
++        }
++    }
 +    if !owner_pids.is_empty() && mount != Path::new("/") && mount != Path::new("/proc") {
 +        out.push(MountEntry {
 +            path: mount.clone(),
 +            owner_pids,
++            registration: registrations.first().cloned(),
 +        });
 +    }
 +
