@@ -43,7 +43,7 @@ mod qnx {
     const DCMD_PROC_TIDSTATUS: c_int =
         (((PROCFS_STATUS_SIZE as u32) << 16) + (DCMD_PROC_CLASS << 8) + 7 + POSIX_DEVDIR_TOFROM)
             as c_int;
-    const MAX_TID_PROBE: i32 = 64;
+    const MAX_TID_PROBE: i32 = 1024;
 
     #[repr(C, align(8))]
     struct ProcfsStatus {
@@ -138,7 +138,8 @@ mod qnx {
                 continue;
             }
             let process_name = process_name(pid);
-            for requested_tid in 1..=MAX_TID_PROBE {
+            let mut requested_tid = 1;
+            for _ in 0..MAX_TID_PROBE {
                 let mut status = ProcfsStatus::new(requested_tid);
                 let result = unsafe {
                     devctl(
@@ -150,21 +151,27 @@ mod qnx {
                     )
                 };
                 if result != 0 {
-                    continue;
+                    break;
                 }
                 let tid = status.tid();
-                if tid != requested_tid || !seen.insert((pid, tid)) {
-                    continue;
+                if tid < requested_tid {
+                    break;
                 }
-                threads.push(ThreadInfo {
-                    pid,
-                    tid,
-                    priority: status.priority(),
-                    policy: status.policy(),
-                    state: status.state(),
-                    cpu: status.cpu(),
-                    name: process_name.clone(),
-                });
+                if seen.insert((pid, tid)) {
+                    threads.push(ThreadInfo {
+                        pid,
+                        tid,
+                        priority: status.priority(),
+                        policy: status.policy(),
+                        state: status.state(),
+                        cpu: status.cpu(),
+                        name: process_name.clone(),
+                    });
+                }
+                let Some(next_tid) = tid.checked_add(1) else {
+                    break;
+                };
+                requested_tid = next_tid;
             }
             unsafe {
                 libc::close(fd);
