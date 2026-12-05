@@ -8,8 +8,11 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$SCRIPT_DIR/env.sh"
 
 ARCH="${QNX_TARGET_ARCH:-x86_64}"
-SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
-SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
+SSH_KEY="${SSH_KEY:-${QNX_SSH_KEY:-$HOME/.ssh/id_ed25519}}"
+SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" -o LogLevel=ERROR -o ConnectTimeout=5)
+if [ -f "$SSH_KEY" ]; then
+    SSH_OPTS+=(-i "$SSH_KEY" -o IdentitiesOnly=yes)
+fi
 
 usage() {
     sed -n '2,4p' "$0"
@@ -44,6 +47,7 @@ build)
         printf '\n%s\n' '[perms=555] /usr/libexec/sshd-auth=usr/libexec/sshd-auth' >> local/snippets/ifs_files.custom
     fi
     MKQNXIMAGE_NOPROMPT=1 mkqnximage --noprompt --build
+    ssh-keygen -R "$QNX_TARGET_IP" -f "$QNX_SSH_KNOWN_HOSTS" >/dev/null 2>&1 || true
     ;;
 start)
     command -v mkqnximage >/dev/null || { echo "mkqnximage not found" >&2; exit 1; }

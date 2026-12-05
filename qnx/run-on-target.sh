@@ -15,7 +15,10 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 BIN="$1"
 shift
 NAME=$(basename "$BIN")
-SSH_OPTS=(-q -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
+SSH_OPTS=(-q -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" -o LogLevel=ERROR -o ConnectTimeout=5)
+if [ -f "$QNX_SSH_KEY" ]; then
+    SSH_OPTS+=(-i "$QNX_SSH_KEY" -o IdentitiesOnly=yes)
+fi
 TARGET="$QNX_USER@$QNX_TARGET_IP"
 REMOTE="$QNX_REMOTE_DIR/$NAME"
 
