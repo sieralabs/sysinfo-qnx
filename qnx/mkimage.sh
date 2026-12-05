@@ -17,7 +17,11 @@ fi
 
 pin_target_host_keys() {
     local tmp="$QNX_SSH_KNOWN_HOSTS.tmp"
-    : > "$tmp"
+    if [ -f "$QNX_SSH_KNOWN_HOSTS" ]; then
+        awk -v host="$QNX_TARGET_IP" '$1 != host' "$QNX_SSH_KNOWN_HOSTS" > "$tmp"
+    else
+        : > "$tmp"
+    fi
     shopt -s nullglob
     local keys=("$QNX_VM_DIR"/local/misc_files/ssh_host_*_key.pub)
     if ((${#keys[@]} == 0)); then
