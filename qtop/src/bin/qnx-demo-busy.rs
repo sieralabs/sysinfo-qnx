@@ -15,7 +15,8 @@ fn main() {
 #[cfg(target_os = "qnx")]
 fn set_fifo_priority() -> bool {
     unsafe {
-        let param = libc::sched_param { sched_priority: 20 };
+        let mut param = std::mem::zeroed::<libc::sched_param>();
+        param.sched_priority = 20;
         libc::sched_setscheduler(0, libc::SCHED_FIFO, &param) != -1
     }
 }
