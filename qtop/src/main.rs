@@ -105,7 +105,7 @@ fn render(system: &System, disks: &Disks, networks: &Networks, network_sample_se
     }
     out.push_str("\n\n");
 
-    out.push_str("Processes          CPU%     RAM THR STATE\n");
+    out.push_str("PID     NAME         CPU%       RAM THR STATE    PARENT\n");
     let mut processes = system.processes().values().collect::<Vec<_>>();
     processes.sort_by(|a, b| {
         b.cpu_usage()
@@ -115,7 +115,7 @@ fn render(system: &System, disks: &Disks, networks: &Networks, network_sample_se
     for process in processes.into_iter().take(5) {
         let threads = process.tasks().map_or(1, |tasks| tasks.len() + 1);
         out.push_str(&format!(
-            "{:<7} {:>5} {:>5.1} {:>7} {:>3} {:<8} {}\n",
+            "{:<7} {:<12} {:>5.1} {:>9} {:>3} {:<8} {}\n",
             process.pid().as_u32(),
             fit(&terminal_safe(os_str(process.name()).as_str()), 12),
             process.cpu_usage(),
