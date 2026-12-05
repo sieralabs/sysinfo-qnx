@@ -1,4 +1,4 @@
-From 5bcea94b0e4189ca75907dcd176875f403e08dab Mon Sep 17 00:00:00 2001
+From b8200ec919016c2e8edc15892fa00e58f8b381e7 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:17:35 +0000
 Subject: [PATCH] qnx: add documentation and target checks
@@ -49,7 +49,7 @@ index 63db86c7..c87ea395 100644
  
   * macOS: Fix build on older macOS versions.
 diff --git a/Cargo.toml b/Cargo.toml
-index 7fc20aa3..77e474ab 100644
+index 7fc20aa3..87dd43ae 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -179,9 +179,11 @@ objc2-open-directory = { version = "0.3.2", optional = true, default-features =
@@ -59,7 +59,7 @@ index 7fc20aa3..77e474ab 100644
 -tempfile = "3.9"
  itertools = "0.14.0"
  
-+[target.'cfg(target_os = "linux")'.dev-dependencies]
++[target.'cfg(any(target_os = "linux", target_os = "android"))'.dev-dependencies]
 +tempfile = "3.9"
 +
  [target.'cfg(windows)'.dev-dependencies]
