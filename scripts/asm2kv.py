@@ -10,33 +10,34 @@ if len(sys.argv) != 3:
 
 text = Path(sys.argv[1]).read_text()
 out = []
-pattern = re.compile(
-    r"(?:^|\n)\s*\.globl\s+v_([A-Z0-9_]+).*?\n\s*v_\1:\s*\n(?:\s*\.(?:zero|space)\s+\d+\s*\n)?\s*\.(?:quad|xword|word|long)\s+([^\s#]+)",
-    re.DOTALL,
-)
-for key, raw in pattern.findall(text):
-    raw = raw.strip().rstrip(",")
-    try:
-        value = int(raw, 0)
-    except ValueError:
-        continue
-    out.append(f"{key}={value}")
+lines = text.splitlines()
+value_re = re.compile(r"^\s*\.(?:quad|xword|word|long)\s+([^\s#]+)")
+zero_re = re.compile(r"^\s*\.(?:zero|space)\s+(\d+)")
+label_re = re.compile(r"^v_([A-Z0-9_]+):")
 
-if not out:
-    # Some GCC versions place the label before .globl or use a type directive.
-    blocks = re.split(r"(?=\n\s*\.globl\s+v_)|(?=\nv_)", text)
-    for block in blocks:
-        match = re.search(r"v_([A-Z0-9_]+):", block)
-        if not match:
-            continue
-        value_match = re.search(r"\.(?:quad|xword|word|long)\s+([^\s#]+)", block)
-        if not value_match:
-            continue
-        try:
-            value = int(value_match.group(1).strip().rstrip(","), 0)
-        except ValueError:
-            continue
-        out.append(f"{match.group(1)}={value}")
+for index, line in enumerate(lines):
+    match = label_re.match(line)
+    if not match:
+        continue
+    key = match.group(1)
+    value = None
+    for following in lines[index + 1 : index + 10]:
+        if label_re.match(following) or re.match(r"^\s*\.globl\s+v_", following):
+            break
+        value_match = value_re.match(following)
+        if value_match:
+            raw = value_match.group(1).strip().rstrip(",")
+            try:
+                value = int(raw, 0)
+            except ValueError:
+                pass
+            break
+        zero_match = zero_re.match(following)
+        if zero_match and int(zero_match.group(1)) > 0:
+            value = 0
+            break
+    if value is not None:
+        out.append(f"{key}={value}")
 
 seen = set()
 lines = []

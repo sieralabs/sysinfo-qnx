@@ -7,7 +7,11 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 . "$ROOT/qnx/env.sh"
 mkdir -p "$ROOT/evidence"
 TARGET="$QNX_USER@$QNX_TARGET_IP"
-SSH=(ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$TARGET")
+SSH=(ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" -o LogLevel=ERROR)
+if [ -f "$QNX_SSH_KEY" ]; then
+    SSH+=(-i "$QNX_SSH_KEY" -o IdentitiesOnly=yes)
+fi
+SSH+=("$TARGET")
 OUT="$ROOT/evidence/truth-checks.txt"
 {
     echo '# uname -a'
@@ -16,8 +20,8 @@ OUT="$ROOT/evidence/truth-checks.txt"
     echo '# pidin info'
     "${SSH[@]}" pidin info
     echo
-    echo '# hogs -% 1 (five samples)'
-    "${SSH[@]}" 'hogs -% 1 5' || true
+    echo '# hogs -s 1 -i 5'
+    "${SSH[@]}" 'hogs -s 1 -i 5' || true
     echo
     echo '# df -h'
     "${SSH[@]}" df -h

@@ -15,8 +15,13 @@ v_PROCFS_STATUS_SIZE:
 	.align	3
 v_OFF_STATUS_SUTIME:
 	.xword	168
+	.globl	v_OFF_ASINFO_START
+	.align	3
+v_OFF_ASINFO_START:
+	.zero	8
 ASM
 python3 "$ROOT/scripts/asm2kv.py" "$TMP/sample.s" "$TMP/out.txt"
 grep -qx 'PROCFS_STATUS_SIZE=272' "$TMP/out.txt"
 grep -qx 'OFF_STATUS_SUTIME=168' "$TMP/out.txt"
+grep -qx 'OFF_ASINFO_START=0' "$TMP/out.txt"
 echo 'asm2kv smoke test passed'
