@@ -1,12 +1,12 @@
-From e178123b4adad74cc0f3c21a73de30cfe212d6a2 Mon Sep 17 00:00:00 2001
+From 16dbfdc3390a01583c955166ce5e22ed891e3c57 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
-Date: Sat, 5 Dec 2026 22:27:55 +0000
+Date: Sat, 5 Dec 2026 22:36:08 +0000
 Subject: [PATCH] qnx: add system memory and CPU backends
 
 ---
- src/unix/qnx/cpu.rs    | 203 ++++++++++++++++++++++++++++++-
- src/unix/qnx/system.rs | 267 +++++++++++++++++++++++++++++------------
- 2 files changed, 385 insertions(+), 85 deletions(-)
+ src/unix/qnx/cpu.rs    | 203 +++++++++++++++++++++++++++++-
+ src/unix/qnx/system.rs | 273 +++++++++++++++++++++++++++++------------
+ 2 files changed, 394 insertions(+), 82 deletions(-)
 
 diff --git a/src/unix/qnx/cpu.rs b/src/unix/qnx/cpu.rs
 index 9ef70f6..a1f67ab 100644
@@ -236,7 +236,7 @@ index 9ef70f6..a1f67ab 100644
      }
  }
 diff --git a/src/unix/qnx/system.rs b/src/unix/qnx/system.rs
-index 541025b..4e79eda 100644
+index cf8b038..f4161f2 100644
 --- a/src/unix/qnx/system.rs
 +++ b/src/unix/qnx/system.rs
 @@ -6,8 +6,16 @@ use crate::{
@@ -264,7 +264,7 @@ index 541025b..4e79eda 100644
      Signal::Bus => libc::SIGBUS,
      Signal::FloatingPointException => libc::SIGFPE,
      Signal::Kill => libc::SIGKILL,
-@@ -39,49 +46,78 @@ declare_signals! {
+@@ -39,6 +46,8 @@ declare_signals! {
      Signal::Profiling => libc::SIGPROF,
      Signal::Winch => libc::SIGWINCH,
      Signal::IO => libc::SIGIO,
@@ -273,12 +273,8 @@ index 541025b..4e79eda 100644
      Signal::Sys => libc::SIGSYS,
      _ => None,
  }
- 
--#[doc = include_str!("../../../../md_doc/supported_signals.md")]
-+#[doc = include_str!("../../../md_doc/supported_signals.md")]
- pub const SUPPORTED_SIGNALS: &[crate::Signal] = supported_signals();
--#[doc = include_str!("../../../../md_doc/minimum_cpu_update_interval.md")]
-+#[doc = include_str!("../../../md_doc/minimum_cpu_update_interval.md")]
+@@ -48,40 +57,67 @@ pub const SUPPORTED_SIGNALS: &[crate::Signal] = supported_signals();
+ #[doc = include_str!("../../../md_doc/minimum_cpu_update_interval.md")]
  pub const MINIMUM_CPU_UPDATE_INTERVAL: Duration = Duration::from_millis(200);
  
 -// This is the Day 2 compiling backend shell. Lane B replaces the memory,
@@ -358,7 +354,7 @@ index 541025b..4e79eda 100644
      }
  
      pub(crate) fn processes(&self) -> &HashMap<Pid, Process> {
-@@ -97,85 +133,99 @@ impl SystemInner {
+@@ -97,88 +133,104 @@ impl SystemInner {
      }
  
      pub(crate) fn global_cpu_usage(&self) -> f32 {
@@ -407,9 +403,9 @@ index 541025b..4e79eda 100644
      }
  
      pub(crate) fn uptime() -> Result<u64, Error> {
--        let boot_time = Self::boot_time()?;
--        Ok(unsafe { libc::time(std::ptr::null_mut()) } as u64)
--            .map(|now| now.saturating_sub(boot_time))
+-        let mut tp = std::mem::MaybeUninit::<libc::timespec>::uninit();
+-        if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, tp.as_mut_ptr()) } != 0 {
+-            return Err(Error::Other("clock_gettime(CLOCK_MONOTONIC) failed".into()));
 +        unsafe {
 +            let mut time = MaybeUninit::<libc::timespec>::uninit();
 +            if libc::clock_gettime(libc::CLOCK_MONOTONIC, time.as_mut_ptr()) != 0 {
@@ -419,7 +415,9 @@ index 541025b..4e79eda 100644
 +            (time.tv_sec >= 0)
 +                .then_some(time.tv_sec as u64)
 +                .ok_or_else(|| Error::Other("monotonic time is negative".into()))
-+        }
+         }
+-        let tp = unsafe { tp.assume_init() };
+-        u64::try_from(tp.tv_sec).map_err(|_| Error::Other("negative QNX uptime".into()))
      }
  
      pub(crate) fn boot_time() -> Result<u64, Error> {
@@ -429,14 +427,14 @@ index 541025b..4e79eda 100644
                  return Err(Error::Other("QNX system page is unavailable".into()));
              };
 -            let qtime_off = usize::from(sp.as_ref().qtime.entry_off);
--            if qtime_off == 0 {
--                return Err(Error::Other(
--                    "QNX qtime system-page section is missing".into(),
--                ));
--            }
++            let qtime_off = usize::from(syspage.as_ref().qtime.entry_off);
+             if qtime_off == 0 {
+                 return Err(Error::Other(
+                     "QNX qtime system-page section is missing".into(),
+                 ));
+             }
 -            let qtime = super::ffi::syspage_ptr_at(sp, qtime_off).cast::<libc::qtime_entry>();
-+            let qtime = ffi::syspage_ptr_at(syspage, usize::from(syspage.as_ref().qtime.entry_off))
-+                .cast::<libc::qtime_entry>();
++            let qtime = ffi::syspage_ptr_at(syspage, qtime_off).cast::<libc::qtime_entry>();
              Ok(u64::from((*qtime).boot_time))
          }
      }
@@ -487,7 +485,7 @@ index 541025b..4e79eda 100644
      }
  
      pub(crate) fn distribution_id() -> String {
-@@ -187,57 +237,116 @@ impl SystemInner {
+@@ -190,33 +242,27 @@ impl SystemInner {
      }
  
      pub(crate) fn kernel_name() -> Option<&'static str> {
@@ -505,30 +503,52 @@ index 541025b..4e79eda 100644
      }
  
      pub(crate) fn physical_core_count() -> Result<usize, Error> {
-+        Err(Error::Other(
-+            "QNX does not expose physical CPU topology through the system page".into(),
-+        ))
-+    }
-+
-+    pub(crate) fn open_files_limit() -> Result<usize, Error> {
          unsafe {
--            if let Some(sp) = super::ffi::syspage() {
--                let count = usize::from(sp.as_ref().num_cpu);
--                if count != 0 {
--                    return Ok(count);
+-            if let Some(sp) = super::ffi::syspage()
+-                && let Some(cpuinfo) = super::ffi::cpuinfo_array(sp)
+-            {
+-                let mut core_ids = std::collections::HashSet::new();
+-                for index in 0..cpuinfo.len() {
+-                    if let Some(entry) = cpuinfo.entry(index) {
+-                        core_ids.insert(super::ffi::read_u32_at(
+-                            entry,
+-                            super::ffi::CpuinfoOffsets::SMP_HWCOREID,
+-                        ));
++            if let Some(syspage) = ffi::syspage() {
++                if let Some(cpuinfo) = ffi::cpuinfo_array(syspage) {
++                    let mut core_ids = std::collections::HashSet::new();
++                    for index in 0..cpuinfo.len() {
++                        if let Some(entry) = cpuinfo.entry(index) {
++                            core_ids
++                                .insert(ffi::read_u32_at(entry, ffi::CpuinfoOffsets::SMP_HWCOREID));
++                        }
++                    }
++                    if !core_ids.is_empty() {
++                        return Ok(core_ids.len());
+                     }
 -                }
-+            let mut limits = MaybeUninit::<libc::rlimit>::uninit();
-+            if libc::getrlimit(libc::RLIMIT_NOFILE, limits.as_mut_ptr()) == 0 {
-+                Ok((*limits.as_ptr()).rlim_cur as usize)
-+            } else {
-+                Err(Error::Other("failed to retrieve open files limit".into()))
+-                if !core_ids.is_empty() {
+-                    return Ok(core_ids.len());
+                 }
              }
          }
--        let count = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
--        if count > 0 {
--            Ok(count as usize)
--        } else {
--            Err(Error::Other("failed to retrieve CPU count".into()))
+@@ -226,28 +272,103 @@ impl SystemInner {
+     }
+ 
+     pub(crate) fn open_files_limit() -> Result<usize, Error> {
+-        let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+-        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } == 0 {
+-            let limit = unsafe { limit.assume_init() }.rlim_cur;
+-            Ok(usize::try_from(limit).unwrap_or(usize::MAX))
++        unsafe {
++            let mut limits = MaybeUninit::<libc::rlimit>::uninit();
++            if libc::getrlimit(libc::RLIMIT_NOFILE, limits.as_mut_ptr()) == 0 {
++                let limit = (*limits.as_ptr()).rlim_cur;
++                Ok(usize::try_from(limit).unwrap_or(usize::MAX))
++            } else {
++                Err(Error::Other("failed to retrieve open files limit".into()))
++            }
++        }
 +    }
 +}
 +
@@ -539,17 +559,12 @@ index 541025b..4e79eda 100644
 +            if count != 0 {
 +                return count;
 +            }
-         }
++        }
 +        let count = libc::sysconf(libc::_SC_NPROCESSORS_ONLN);
 +        if count > 0 { count as usize } else { 1 }
-     }
++    }
 +}
- 
--    pub(crate) fn open_files_limit() -> Result<usize, Error> {
--        let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
--        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } == 0 {
--            let limit = unsafe { limit.assume_init() }.rlim_cur;
--            Ok(usize::try_from(limit).unwrap_or(usize::MAX))
++
 +pub(crate) unsafe fn syspage_string(
 +    syspage: std::ptr::NonNull<ffi::SyspageHeader>,
 +    offset: u16,
