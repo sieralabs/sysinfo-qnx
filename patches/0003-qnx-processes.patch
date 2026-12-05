@@ -1,4 +1,4 @@
-From 5b6fd097714438fac78bf7783411373a0e8d20b6 Mon Sep 17 00:00:00 2001
+From 82bae12a1fbe0ab569aba804e075a7bb695b2d27 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:27:32 +0000
 Subject: [PATCH] qnx: add process backend
@@ -6,11 +6,11 @@ Subject: [PATCH] qnx: add process backend
 Implement process enumeration and refresh through /proc ctl devctl commands, executable and command-line readers, vmstat memory parsing, CPU deltas, process status mapping, process-local thread IDs, signal delivery, and QNX process tests.
 ---
  src/common/system.rs    |  12 +-
- src/unix/qnx/process.rs | 608 ++++++++++++++++++++++++++++++++++++++--
+ src/unix/qnx/process.rs | 626 ++++++++++++++++++++++++++++++++++++++--
  src/unix/utils.rs       |   1 +
  tests/process.rs        |  19 +-
  tests/qnx_process.rs    |  84 ++++++
- 5 files changed, 682 insertions(+), 42 deletions(-)
+ 5 files changed, 700 insertions(+), 42 deletions(-)
  create mode 100644 tests/qnx_process.rs
 
 diff --git a/src/common/system.rs b/src/common/system.rs
@@ -51,7 +51,7 @@ index fb6ade0..a6fc928 100644
              ) => {
                  self.inner.tasks.as_ref()
 diff --git a/src/unix/qnx/process.rs b/src/unix/qnx/process.rs
-index e4fc1f0..2b244cc 100644
+index e4fc1f0..629259a 100644
 --- a/src/unix/qnx/process.rs
 +++ b/src/unix/qnx/process.rs
 @@ -1,38 +1,155 @@
@@ -365,7 +365,7 @@ index e4fc1f0..2b244cc 100644
      }
  
      pub(crate) fn open_files(&self) -> Option<usize> {
-@@ -139,7 +296,398 @@ impl ProcessInner {
+@@ -139,7 +296,416 @@ impl ProcessInner {
      }
  
      #[cfg(feature = "gpu")]
@@ -475,7 +475,7 @@ index e4fc1f0..2b244cc 100644
 +    process.parent = if info.parent > 0 {
 +        Some(Pid(info.parent))
 +    } else {
-+        None
+         None
 +    };
 +    process.start_time_raw = info.start_time;
 +    process.start_time = info.start_time / NANOS_PER_SEC;
@@ -507,13 +507,15 @@ index e4fc1f0..2b244cc 100644
 +        process.virtual_memory = virtual_memory;
 +    }
 +
-+    if refresh_kind.exe().needs_update(|| process.exe.is_none()) {
++    let exe_updated = refresh_kind.exe().needs_update(|| process.exe.is_none());
++    if exe_updated {
 +        process.exe = read_exe(process.pid);
 +    }
-+    if refresh_kind.cmd().needs_update(|| process.cmd.is_empty()) {
++    let cmd_updated = refresh_kind.cmd().needs_update(|| process.cmd.is_empty());
++    if cmd_updated {
 +        process.cmd = read_cmdline(process.pid);
 +    }
-+    if process.name.is_empty() {
++    if process.name.is_empty() || exe_updated || cmd_updated {
 +        process.name = process_name(process);
 +        if process.name.is_empty()
 +            && let Some(exe) = read_exe(process.pid)
@@ -534,22 +536,32 @@ index e4fc1f0..2b244cc 100644
 +}
 +
 +fn try_read_process_info(pid: Pid) -> Result<(File, ProcfsInfo), ProcessInfoError> {
-+    let ctl = File::open(format!("/proc/{pid}/ctl")).map_err(ProcessInfoError::Open)?;
-+    let mut info = MaybeUninit::<ProcfsInfo>::uninit();
-+    let ret = unsafe {
-+        ffi::devctl(
-+            ctl.as_raw_fd(),
-+            ffi::DCMD_PROC_INFO,
-+            info.as_mut_ptr().cast(),
-+            std::mem::size_of::<ProcfsInfo>() as _,
-+            std::ptr::null_mut(),
-+        )
++    let path = format!("/proc/{pid}/ctl");
++    let ctl = loop {
++        match File::open(&path) {
++            Ok(ctl) => break ctl,
++            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
++            Err(error) => return Err(ProcessInfoError::Open(error)),
++        }
 +    };
-+    if ret == 0 {
-+        unsafe { Ok((ctl, info.assume_init())) }
-+    } else {
-+        sysinfo_debug!("DCMD_PROC_INFO failed for process {pid}: {ret}");
-+        Err(ProcessInfoError::Devctl(ret))
++    loop {
++        let mut info = MaybeUninit::<ProcfsInfo>::uninit();
++        let ret = unsafe {
++            ffi::devctl(
++                ctl.as_raw_fd(),
++                ffi::DCMD_PROC_INFO,
++                info.as_mut_ptr().cast(),
++                std::mem::size_of::<ProcfsInfo>() as _,
++                std::ptr::null_mut(),
++            )
++        };
++        if ret == 0 {
++            return unsafe { Ok((ctl, info.assume_init())) };
++        }
++        if ret != libc::EINTR {
++            sysinfo_debug!("DCMD_PROC_INFO failed for process {pid}: {ret}");
++            return Err(ProcessInfoError::Devctl(ret));
++        }
 +    }
 +}
 +
@@ -579,17 +591,24 @@ index e4fc1f0..2b244cc 100644
 +}
 +
 +fn read_thread_status(ctl: &File, tid: i32) -> Option<ProcfsStatus> {
-+    let mut status = ProcfsStatus::new(tid);
-+    let ret = unsafe {
-+        ffi::devctl(
-+            ctl.as_raw_fd(),
-+            ffi::DCMD_PROC_TIDSTATUS,
-+            (&mut status as *mut ProcfsStatus).cast(),
-+            std::mem::size_of::<ProcfsStatus>() as _,
-+            std::ptr::null_mut(),
-+        )
-+    };
-+    (ret == 0).then_some(status)
++    loop {
++        let mut status = ProcfsStatus::new(tid);
++        let ret = unsafe {
++            ffi::devctl(
++                ctl.as_raw_fd(),
++                ffi::DCMD_PROC_TIDSTATUS,
++                (&mut status as *mut ProcfsStatus).cast(),
++                std::mem::size_of::<ProcfsStatus>() as _,
++                std::ptr::null_mut(),
++            )
++        };
++        if ret == 0 {
++            return Some(status);
++        }
++        if ret != libc::EINTR {
++            return None;
++        }
++    }
 +}
 +
 +fn read_threads(ctl: &File, num_threads: u32) -> Vec<QnxThreadStatus> {
@@ -646,7 +665,7 @@ index e4fc1f0..2b244cc 100644
 +    let bytes = fs::read(exefile).ok()?;
 +    let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
 +    if end == 0 {
-         None
++        None
 +    } else {
 +        Some(PathBuf::from(OsString::from_vec(bytes[..end].to_vec())))
 +    }
@@ -672,11 +691,10 @@ index e4fc1f0..2b244cc 100644
 +
 +fn process_name(process: &ProcessInner) -> OsString {
 +    let candidates = process
-+        .cmd
-+        .first()
-+        .map(Path::new)
++        .exe
++        .as_deref()
 +        .into_iter()
-+        .chain(process.exe.as_deref());
++        .chain(process.cmd.first().map(Path::new));
 +    for candidate in candidates {
 +        if let Some(name) = candidate.file_name()
 +            && !name.is_empty()
