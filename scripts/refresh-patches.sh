@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Refresh patches/ from the commit series in build/sysinfo. The Lane A patch
-# names are preserved because Lanes B and C own the 0002/0003 slots.
+# Atomically refresh patches/ from the commit series in build/sysinfo.
 set -euo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -9,6 +8,15 @@ DEST="$ROOT/build/sysinfo"
 [ -d "$DEST/.git" ] || { echo "run scripts/fetch-upstream.sh first" >&2; exit 1; }
 cd "$DEST"
 mkdir -p "$ROOT/patches"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+/usr/bin/git format-patch --output-directory "$TMP" "$BASE..HEAD"
+shopt -s nullglob
+generated=("$TMP"/*.patch)
+if ((${#generated[@]} == 0)); then
+    echo "no commits found above $BASE; keeping existing patches" >&2
+    exit 1
+fi
 rm -f "$ROOT/patches"/*.patch
-/usr/bin/git format-patch --output-directory "$ROOT/patches" "$BASE..HEAD"
-printf 'wrote %s patch file(s)\n' "$(find "$ROOT/patches" -name '*.patch' | wc -l)"
+mv "$TMP"/*.patch "$ROOT/patches/"
+printf 'wrote %s patch file(s)\n' "${#generated[@]}"

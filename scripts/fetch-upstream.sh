@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Clone upstream sysinfo at the pinned SHA into build/sysinfo and apply the
-# hackathon patch series. build/ is disposable and intentionally git-ignored.
+# hackathon patch series as commits. build/ is disposable and git-ignored.
 set -euo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -17,9 +17,10 @@ git fetch --tags "$UPSTREAM" '+refs/heads/*:refs/remotes/upstream/*'
 git checkout --detach "$PINNED_SHA"
 git reset --hard "$PINNED_SHA"
 git clean -fdx
-for patch in "$ROOT"/patches/*.patch; do
-    [ -e "$patch" ] || continue
-    git apply --check "$patch"
-    git apply "$patch"
-done
-printf 'sysinfo pinned at %s with %s patch file(s) applied\n' "$PINNED_SHA" "$(find "$ROOT/patches" -name '*.patch' | wc -l)"
+
+shopt -s nullglob
+patch_files=("$ROOT"/patches/*.patch)
+if ((${#patch_files[@]})); then
+    git -c user.name=0xcuy -c user.email=0xcuy@users.noreply.github.com am --whitespace=nowarn "${patch_files[@]}"
+fi
+printf 'sysinfo pinned at %s with %s patch file(s) committed\n' "$PINNED_SHA" "${#patch_files[@]}"
