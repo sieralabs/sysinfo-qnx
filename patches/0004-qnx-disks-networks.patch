@@ -1,13 +1,13 @@
-From c68d54b8768098e473ed52e7a25b3b4661dbd08b Mon Sep 17 00:00:00 2001
+From 085b7bf9ab443d297f6a95f3ec9eda2fd850102a Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:16:54 +0000
 Subject: [PATCH] qnx: add disks and networks backends
 
 ---
  src/unix/network_helper.rs |  14 +-
- src/unix/qnx/disk.rs       | 281 ++++++++++++++++++++++++++++++++++---
+ src/unix/qnx/disk.rs       | 282 ++++++++++++++++++++++++++++++++++---
  src/unix/qnx/network.rs    | 272 ++++++++++++++++++++++++++++++++---
- 3 files changed, 525 insertions(+), 42 deletions(-)
+ 3 files changed, 526 insertions(+), 42 deletions(-)
 
 diff --git a/src/unix/network_helper.rs b/src/unix/network_helper.rs
 index c36fd587..9c1fdda1 100644
@@ -49,7 +49,7 @@ index c36fd587..9c1fdda1 100644
  unsafe fn parse_interface_address(ifap: &libc::ifaddrs) -> Option<MacAddr> {
      let sock_addr = ifap.ifa_addr;
 diff --git a/src/unix/qnx/disk.rs b/src/unix/qnx/disk.rs
-index 82250065..2f3f5606 100644
+index 82250065..d604a9fc 100644
 --- a/src/unix/qnx/disk.rs
 +++ b/src/unix/qnx/disk.rs
 @@ -1,51 +1,76 @@
@@ -160,7 +160,7 @@ index 82250065..2f3f5606 100644
          true
      }
  
-@@ -67,14 +97,63 @@ impl DiskInner {
+@@ -67,14 +97,64 @@ impl DiskInner {
  
  impl crate::unix::DisksInner {
      pub(crate) fn new() -> Result<Self, Error> {
@@ -195,7 +195,8 @@ index 82250065..2f3f5606 100644
 +                .iter()
 +                .position(|disk| disk.inner.mount_point == mount_point)
 +            {
-+                let unchanged = self.disks[position].inner.owner_pids == mount_entry.owner_pids
++                let unchanged = self.disks[position].inner.owner_pids.first()
++                    == mount_entry.owner_pids.first()
 +                    && self.disks[position].inner.is_network == is_network;
 +                if unchanged {
 +                    self.disks[position].inner.refresh_specifics(refresh_kind);
@@ -227,7 +228,7 @@ index 82250065..2f3f5606 100644
      }
  
      pub(crate) fn list(&self) -> &[Disk] {
-@@ -85,3 +164,169 @@ impl crate::unix::DisksInner {
+@@ -85,3 +165,169 @@ impl crate::unix::DisksInner {
          &mut self.disks
      }
  }
