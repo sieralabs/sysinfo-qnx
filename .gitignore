@@ -1,3 +1,5 @@
-build/
-target/
+/build/
+/evidence/*.png
+/evidence/*.mp4
+/target/
 *.log
