@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use sysinfo::{Disks, Networks, System};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
-const WIDTH: usize = 100;
+const WIDTH: usize = 80;
 
 fn main() {
     let once = env::args().any(|arg| arg == "--once" || arg == "-1");
@@ -60,14 +60,12 @@ fn render(system: &System, disks: &Disks, networks: &Networks) -> String {
     let mut out = String::new();
     let name = System::name().unwrap_or_else(|_| "unknown".into());
     let os_version = System::os_version().unwrap_or_else(|_| "unknown".into());
-    let kernel = System::kernel_version().unwrap_or_else(|_| "unknown".into());
     let host = System::host_name().unwrap_or_else(|_| "unknown".into());
     let uptime = System::uptime().unwrap_or(0);
 
     out.push_str(&fit(
         &format!(
-            "qtop | {name} {os_version} | kernel {kernel} | host {host} | arch {} | up {}",
-            System::cpu_arch(),
+            "qtop | {name} {os_version} | host {host} | up {}",
             format_duration(uptime)
         ),
         WIDTH,
@@ -79,62 +77,61 @@ fn render(system: &System, disks: &Disks, networks: &Networks) -> String {
     let total = system.total_memory();
     let used = system.used_memory();
     out.push_str(&format!(
-        "CPU global {:>5.1}% {}\n",
+        "CPU {:>5.1}% {}  RAM {}/{} ({:.0}%)\n",
         system.global_cpu_usage(),
-        bar(system.global_cpu_usage(), 30)
-    ));
-    out.push_str(&format!(
-        "RAM        {:>5.1}% {}  {} / {}\n",
-        percent(used, total),
-        bar(percent(used, total), 30),
+        bar(system.global_cpu_usage(), 16),
         human_bytes(used),
-        human_bytes(total)
+        human_bytes(total),
+        percent(used, total)
     ));
-    out.push('\n');
 
-    out.push_str("CPU cores\n");
+    out.push_str("Cores ");
     for (index, cpu) in system.cpus().iter().enumerate() {
+        if index != 0 && index % 2 == 0 {
+            out.push('\n');
+            out.push_str("      ");
+        } else if index != 0 {
+            out.push_str("  ");
+        }
         out.push_str(&format!(
-            "  cpu{index:<2} {:>5.1}% {} {:>5} MHz {}\n",
+            "cpu{index} {:>3.0}% {}",
             cpu.usage(),
-            bar(cpu.usage(), 24),
-            cpu.frequency(),
-            cpu.brand()
+            bar(cpu.usage(), 10)
         ));
     }
-    out.push('\n');
+    out.push_str("\n\n");
 
-    out.push_str("Processes by CPU\n");
-    out.push_str("  PID       CPU%      RAM  THR STATE     NAME\n");
+    out.push_str("Processes          CPU%     RAM THR STATE\n");
     let mut processes = system.processes().values().collect::<Vec<_>>();
     processes.sort_by(|a, b| {
         b.cpu_usage()
             .partial_cmp(&a.cpu_usage())
             .unwrap_or(Ordering::Equal)
     });
-    for process in processes.into_iter().take(8) {
+    for process in processes.into_iter().take(5) {
         let threads = process.tasks().map_or(1, |tasks| tasks.len() + 1);
         out.push_str(&format!(
-            "  {:<8} {:>5.1} {:>9} {:>3} {:<9} {}\n",
+            "{:<7} {:>5} {:>5.1} {:>7} {:>3} {:<8} {}\n",
             process.pid().as_u32(),
+            fit(os_str(process.name()).as_str(), 12),
             process.cpu_usage(),
             human_bytes(process.memory()),
             threads,
             format!("{:?}", process.status()),
-            os_str(process.name())
+            process
+                .parent()
+                .map_or(String::new(), |p| format!("p{}", p.as_u32()))
         ));
     }
     out.push('\n');
 
-    out.push_str("Disks\n");
-    out.push_str("  MOUNT                 USED/TOTAL          USE%\n");
-    for disk in disks.iter().take(5) {
+    out.push_str("Disks              USED/TOTAL          USE%\n");
+    for disk in disks.iter().take(2) {
         let total = disk.total_space();
-        let available = disk.available_space();
-        let used = total.saturating_sub(available);
+        let used = total.saturating_sub(disk.available_space());
         out.push_str(&format!(
-            "  {:<21} {:>9}/{:<9} {:>5.1}\n",
-            disk.mount_point().display(),
+            "{:<18} {:>9}/{:<9} {:>5.1}%\n",
+            fit(&disk.mount_point().display().to_string(), 18),
             human_bytes(used),
             human_bytes(total),
             percent(used, total)
@@ -142,12 +139,11 @@ fn render(system: &System, disks: &Disks, networks: &Networks) -> String {
     }
     out.push('\n');
 
-    out.push_str("Networks\n");
-    out.push_str("  IFACE        RX/s        TX/s        TOTAL RX/TX\n");
-    for (interface, data) in networks.iter().take(5) {
+    out.push_str("Networks           RX/s      TX/s      TOTAL RX/TX\n");
+    for (interface, data) in networks.iter().take(2) {
         out.push_str(&format!(
-            "  {:<12} {:>9}/s {:>9}/s  {}/{}\n",
-            os_str(interface),
+            "{:<18} {:>9}/s {:>9}/s {}/{}\n",
+            fit(os_str(interface).as_str(), 18),
             human_bytes(data.received()),
             human_bytes(data.transmitted()),
             human_bytes(data.total_received()),
@@ -156,22 +152,20 @@ fn render(system: &System, disks: &Disks, networks: &Networks) -> String {
     }
     out.push('\n');
 
-    out.push_str("QNX threads by priority\n");
-    out.push_str("  PID   TID  PRI POLICY  STATE       CPU NAME\n");
-    let threads = qnx_threads::top_threads(6);
+    out.push_str("QNX threads        PRI POLICY  STATE     CPU TID\n");
+    let threads = qnx_threads::top_threads(4);
     if threads.is_empty() {
-        out.push_str("  (available on QNX targets)\n");
+        out.push_str("(available on QNX targets)\n");
     } else {
         for thread in threads {
             out.push_str(&format!(
-                "  {:<5} {:<4} {:>3} {:<7} {:<11} {:>3} {}\n",
-                thread.pid,
-                thread.tid,
+                "{:<18} {:>3} {:<7} {:<9} {:>3} {}\n",
+                fit(&thread.name, 18),
                 thread.priority,
                 thread.policy,
                 thread.state,
                 thread.cpu,
-                thread.name
+                thread.tid
             ));
         }
     }
