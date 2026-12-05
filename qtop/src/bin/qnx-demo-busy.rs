@@ -16,7 +16,7 @@ fn main() {
 fn set_fifo_priority() -> bool {
     unsafe {
         let param = libc::sched_param { sched_priority: 20 };
-        libc::sched_setscheduler(0, libc::SCHED_FIFO, &param) == 0
+        libc::sched_setscheduler(0, libc::SCHED_FIFO, &param) != -1
     }
 }
 
