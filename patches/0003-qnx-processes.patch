@@ -1,4 +1,4 @@
-From 82bae12a1fbe0ab569aba804e075a7bb695b2d27 Mon Sep 17 00:00:00 2001
+From d9d3f07dbe2952d1ef58f4ab849bf3cb40aafae7 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:27:32 +0000
 Subject: [PATCH] qnx: add process backend
@@ -9,8 +9,8 @@ Implement process enumeration and refresh through /proc ctl devctl commands, exe
  src/unix/qnx/process.rs | 626 ++++++++++++++++++++++++++++++++++++++--
  src/unix/utils.rs       |   1 +
  tests/process.rs        |  19 +-
- tests/qnx_process.rs    |  84 ++++++
- 5 files changed, 700 insertions(+), 42 deletions(-)
+ tests/qnx_process.rs    | 120 ++++++++
+ 5 files changed, 736 insertions(+), 42 deletions(-)
  create mode 100644 tests/qnx_process.rs
 
 diff --git a/src/common/system.rs b/src/common/system.rs
@@ -51,7 +51,7 @@ index fb6ade0..a6fc928 100644
              ) => {
                  self.inner.tasks.as_ref()
 diff --git a/src/unix/qnx/process.rs b/src/unix/qnx/process.rs
-index e4fc1f0..629259a 100644
+index e4fc1f0..20195a3 100644
 --- a/src/unix/qnx/process.rs
 +++ b/src/unix/qnx/process.rs
 @@ -1,38 +1,155 @@
@@ -515,7 +515,7 @@ index e4fc1f0..629259a 100644
 +    if cmd_updated {
 +        process.cmd = read_cmdline(process.pid);
 +    }
-+    if process.name.is_empty() || exe_updated || cmd_updated {
++    if process.name.is_empty() || exe_updated {
 +        process.name = process_name(process);
 +        if process.name.is_empty()
 +            && let Some(exe) = read_exe(process.pid)
@@ -871,10 +871,10 @@ index 4c82f58..8d333c8 100644
          // On windows we can get the exit status as long as we have a handle.
 diff --git a/tests/qnx_process.rs b/tests/qnx_process.rs
 new file mode 100644
-index 0000000..0685ef7
+index 0000000..01e4faa
 --- /dev/null
 +++ b/tests/qnx_process.rs
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,120 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +#![cfg(all(feature = "system", target_os = "qnx"))]
@@ -929,7 +929,8 @@ index 0000000..0685ef7
 +    assert!(process.memory() > 0);
 +    assert!(process.virtual_memory() >= process.memory());
 +    assert!(process.start_time() > 0);
-+    assert!(process.tasks().is_some());
++    assert!(process.tasks().is_some_and(|tasks| !tasks.is_empty()));
++    assert!(!matches!(process.status(), sysinfo::ProcessStatus::Unknown(0)));
 +}
 +
 +#[test]
@@ -958,6 +959,41 @@ index 0000000..0685ef7
 +        ProcessRefreshKind::nothing(),
 +    );
 +    assert!(system.process(pid).is_none());
++}
++
++#[test]
++fn busy_thread_reports_cpu_usage() {
++    use std::sync::{
++        Arc,
++        atomic::{AtomicBool, Ordering},
++    };
++
++    let stop = Arc::new(AtomicBool::new(false));
++    let worker_stop = Arc::clone(&stop);
++    let worker = std::thread::spawn(move || {
++        while !worker_stop.load(Ordering::Relaxed) {
++            std::hint::spin_loop();
++        }
++    });
++
++    let pid = Pid::from_u32(std::process::id());
++    let refresh_kind = ProcessRefreshKind::nothing().with_cpu();
++    let mut system = System::new().expect("failed to create System");
++    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, refresh_kind);
++    std::thread::sleep(std::time::Duration::from_millis(300));
++    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, refresh_kind);
++
++    stop.store(true, Ordering::Relaxed);
++    worker.join().expect("busy worker panicked");
++
++    let cpu_usage = system
++        .process(pid)
++        .expect("current process not found")
++        .cpu_usage();
++    assert!(
++        cpu_usage > 50.0,
++        "busy one-thread process CPU usage was only {cpu_usage}%"
++    );
 +}
 -- 
 2.56.1
