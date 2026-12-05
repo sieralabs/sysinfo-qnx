@@ -103,7 +103,7 @@ The hexadecimal values for `map_size` and `rss` are page counts, not byte counts
 
 ## `cmdline` and `exefile`
 
-`/proc/<pid>/cmdline` is a sequence of NUL-terminated arguments. Empty trailing entries are ignored.
+`/proc/<pid>/cmdline` is a sequence of NUL-terminated arguments. The parser removes only the final terminator entry; empty arguments inside the command line are preserved.
 
 `/proc/<pid>/exefile` is normally a symlink to the executable path. The backend reads the symlink target first. It also keeps a byte-reading fallback that trims a trailing NUL and uses Unix `OsString` semantics so non-UTF-8 paths are not lost.
 

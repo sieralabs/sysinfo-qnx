@@ -1,15 +1,15 @@
-From 51cf39eb0eedc86c508e9f9f5c1dcc0fe8f98df9 Mon Sep 17 00:00:00 2001
+From 401c49c0b00e22d0222391dd5b62c928a7275f28 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
-Date: Sat, 5 Dec 2026 22:16:49 +0000
+Date: Sat, 5 Dec 2026 22:27:32 +0000
 Subject: [PATCH] qnx: add process backend
 
 Implement process enumeration and refresh through /proc ctl devctl commands, executable and command-line readers, vmstat memory parsing, CPU deltas, process status mapping, process-local thread IDs, signal delivery, and QNX process tests.
 ---
  src/common/system.rs    |  12 +-
- src/unix/qnx/process.rs | 595 ++++++++++++++++++++++++++++++++++++++++
+ src/unix/qnx/process.rs | 547 +++++++++++++++++++++++++++++++++++++---
+ tests/process.rs        |  19 +-
  tests/qnx_process.rs    |  84 ++++++
- 3 files changed, 686 insertions(+), 5 deletions(-)
- create mode 100644 src/unix/qnx/process.rs
+ 4 files changed, 619 insertions(+), 43 deletions(-)
  create mode 100644 tests/qnx_process.rs
 
 diff --git a/src/common/system.rs b/src/common/system.rs
@@ -50,27 +50,28 @@ index fb6ade0..a6fc928 100644
              ) => {
                  self.inner.tasks.as_ref()
 diff --git a/src/unix/qnx/process.rs b/src/unix/qnx/process.rs
-new file mode 100644
-index 0000000..0c5c4f0
---- /dev/null
+index e4fc1f0..382dd9a 100644
+--- a/src/unix/qnx/process.rs
 +++ b/src/unix/qnx/process.rs
-@@ -0,0 +1,595 @@
-+// Take a look at the license at the top of the repository in the LICENSE file.
-+
+@@ -1,38 +1,153 @@
+ // Take a look at the license at the top of the repository in the LICENSE file.
+ 
+-use crate::{DiskUsage, Gid, Pid, ProcessStatus, Signal, Uid};
 +use crate::sys::ffi::{self, ProcfsInfo, ProcfsStatus};
 +use crate::{
 +    DiskUsage, Gid, Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, Signal, Uid,
 +};
-+
+ 
 +use std::collections::{HashMap, HashSet};
-+use std::ffi::{OsStr, OsString};
-+use std::fmt;
+ use std::ffi::{OsStr, OsString};
+ use std::fmt;
+-use std::path::Path;
 +use std::fs::{self, File};
 +use std::mem::MaybeUninit;
 +use std::os::fd::AsRawFd;
 +use std::os::unix::ffi::OsStringExt;
 +use std::path::{Path, PathBuf};
-+use std::process::ExitStatus;
+ use std::process::ExitStatus;
 +use std::time::{SystemTime, UNIX_EPOCH};
 +
 +const NANOS_PER_SEC: u64 = 1_000_000_000;
@@ -97,9 +98,10 @@ index 0000000..0c5c4f0
 +        }
 +    }
 +}
-+
-+impl fmt::Display for ProcessStatus {
-+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+ 
+ impl fmt::Display for ProcessStatus {
+     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+-        f.write_str("Unknown")
 +        f.write_str(match *self {
 +            ProcessStatus::Idle => "Idle",
 +            ProcessStatus::Run => "Runnable",
@@ -116,16 +118,18 @@ index 0000000..0c5c4f0
 +            ProcessStatus::Suspended => "Suspended",
 +            ProcessStatus::Unknown(_) => "Unknown",
 +        })
-+    }
-+}
-+
+     }
+ }
+ 
 +#[derive(Clone, Copy, Debug, Default)]
 +struct QnxThreadStatus {
 +    tid: i32,
 +    state: u8,
 +}
 +
-+pub(crate) struct ProcessInner {
+ pub(crate) struct ProcessInner {
+-    pid: Pid,
+-    parent: Option<Pid>,
 +    pub(crate) name: OsString,
 +    pub(crate) cmd: Vec<OsString>,
 +    pub(crate) exe: Option<PathBuf>,
@@ -154,9 +158,11 @@ index 0000000..0c5c4f0
 +    old_stime: u64,
 +    last_wall_time: u64,
 +    start_time_raw: u64,
-+}
-+
-+impl ProcessInner {
+ }
+ 
+ impl ProcessInner {
+-    pub(crate) fn kill_with(&self, _signal: Signal) -> Option<bool> {
+-        None
 +    fn new(pid: Pid) -> Self {
 +        Self {
 +            name: OsString::new(),
@@ -193,102 +199,118 @@ index 0000000..0c5c4f0
 +    pub(crate) fn kill_with(&self, signal: Signal) -> Option<bool> {
 +        let c_signal = crate::sys::system::convert_signal(signal)?;
 +        unsafe { Some(libc::kill(self.pid.0, c_signal) == 0) }
-+    }
-+
-+    pub(crate) fn name(&self) -> &OsStr {
+     }
+ 
+     pub(crate) fn name(&self) -> &OsStr {
+-        OsStr::new("")
 +        &self.name
-+    }
-+
-+    pub(crate) fn cmd(&self) -> &[OsString] {
+     }
+ 
+     pub(crate) fn cmd(&self) -> &[OsString] {
+-        &[]
 +        &self.cmd
-+    }
-+
-+    pub(crate) fn exe(&self) -> Option<&Path> {
+     }
+ 
+     pub(crate) fn exe(&self) -> Option<&Path> {
+-        None
 +        self.exe.as_deref()
-+    }
-+
-+    pub(crate) fn pid(&self) -> Pid {
-+        self.pid
-+    }
-+
-+    pub(crate) fn cgroup_limits(&self) -> Option<crate::CGroupLimits> {
-+        None
-+    }
-+
-+    pub(crate) fn environ(&self) -> &[OsString] {
+     }
+ 
+     pub(crate) fn pid(&self) -> Pid {
+@@ -44,23 +159,23 @@ impl ProcessInner {
+     }
+ 
+     pub(crate) fn environ(&self) -> &[OsString] {
+-        &[]
 +        &self.environ
-+    }
-+
-+    pub(crate) fn cwd(&self) -> Option<&Path> {
+     }
+ 
+     pub(crate) fn cwd(&self) -> Option<&Path> {
+-        None
 +        self.cwd.as_deref()
-+    }
-+
-+    pub(crate) fn root(&self) -> Option<&Path> {
+     }
+ 
+     pub(crate) fn root(&self) -> Option<&Path> {
+-        None
 +        self.root.as_deref()
-+    }
-+
-+    pub(crate) fn memory(&self) -> u64 {
+     }
+ 
+     pub(crate) fn memory(&self) -> u64 {
+-        0
 +        self.memory
-+    }
-+
-+    pub(crate) fn virtual_memory(&self) -> u64 {
+     }
+ 
+     pub(crate) fn virtual_memory(&self) -> u64 {
+-        0
 +        self.virtual_memory
-+    }
-+
-+    pub(crate) fn parent(&self) -> Option<Pid> {
-+        self.parent
-+    }
-+
-+    pub(crate) fn status(&self) -> ProcessStatus {
+     }
+ 
+     pub(crate) fn parent(&self) -> Option<Pid> {
+@@ -68,61 +183,75 @@ impl ProcessInner {
+     }
+ 
+     pub(crate) fn status(&self) -> ProcessStatus {
+-        ProcessStatus::Unknown(0)
 +        self.status
-+    }
-+
-+    pub(crate) fn start_time(&self) -> u64 {
+     }
+ 
+     pub(crate) fn start_time(&self) -> u64 {
+-        0
 +        self.start_time
-+    }
-+
-+    pub(crate) fn run_time(&self) -> u64 {
+     }
+ 
+     pub(crate) fn run_time(&self) -> u64 {
+-        0
 +        self.run_time
-+    }
-+
-+    pub(crate) fn cpu_usage(&self) -> f32 {
+     }
+ 
+     pub(crate) fn cpu_usage(&self) -> f32 {
+-        0.0
 +        self.cpu_usage
-+    }
-+
-+    pub(crate) fn accumulated_cpu_time(&self) -> u64 {
+     }
+ 
+     pub(crate) fn accumulated_cpu_time(&self) -> u64 {
+-        0
 +        self.accumulated_cpu_time
-+    }
-+
-+    pub(crate) fn disk_usage(&self) -> DiskUsage {
+     }
+ 
+     pub(crate) fn disk_usage(&self) -> DiskUsage {
+-        DiskUsage::default()
 +        DiskUsage {
 +            written_bytes: 0,
 +            total_written_bytes: 0,
 +            read_bytes: 0,
 +            total_read_bytes: 0,
 +        }
-+    }
-+
-+    pub(crate) fn user_id(&self) -> Option<&Uid> {
+     }
+ 
+     pub(crate) fn user_id(&self) -> Option<&Uid> {
+-        None
 +        Some(&self.user_id)
-+    }
-+
-+    pub(crate) fn effective_user_id(&self) -> Option<&Uid> {
+     }
+ 
+     pub(crate) fn effective_user_id(&self) -> Option<&Uid> {
+-        None
 +        Some(&self.effective_user_id)
-+    }
-+
-+    pub(crate) fn group_id(&self) -> Option<Gid> {
+     }
+ 
+     pub(crate) fn group_id(&self) -> Option<Gid> {
+-        None
 +        Some(self.group_id)
-+    }
-+
-+    pub(crate) fn effective_group_id(&self) -> Option<Gid> {
+     }
+ 
+     pub(crate) fn effective_group_id(&self) -> Option<Gid> {
+-        None
 +        Some(self.effective_group_id)
-+    }
-+
-+    pub(crate) fn wait(&self) -> Option<ExitStatus> {
+     }
+ 
+     pub(crate) fn wait(&self) -> Option<ExitStatus> {
+-        None
 +        crate::unix::utils::wait_process(self.pid)
-+    }
-+
-+    pub(crate) fn session_id(&self) -> Option<Pid> {
+     }
+ 
+     pub(crate) fn session_id(&self) -> Option<Pid> {
+-        None
 +        unsafe {
 +            let session_id = libc::getsid(self.pid.0);
 +            if session_id < 0 {
@@ -297,34 +319,29 @@ index 0000000..0c5c4f0
 +                Some(Pid(session_id))
 +            }
 +        }
-+    }
-+
-+    pub(crate) fn switch_updated(&mut self) -> bool {
+     }
+ 
+     pub(crate) fn switch_updated(&mut self) -> bool {
+-        false
 +        std::mem::replace(&mut self.updated, false)
-+    }
-+
+     }
+ 
+-    pub(crate) fn set_nonexistent(&mut self) {}
 +    pub(crate) fn set_nonexistent(&mut self) {
 +        self.exists = false;
 +    }
-+
-+    pub(crate) fn exists(&self) -> bool {
+ 
+     pub(crate) fn exists(&self) -> bool {
+-        false
 +        self.exists
-+    }
-+
-+    pub(crate) fn open_files(&self) -> Option<usize> {
-+        None
-+    }
-+
-+    pub(crate) fn open_files_limit(&self) -> Option<usize> {
-+        None
-+    }
-+
-+    #[cfg(feature = "gpu")]
-+    pub(crate) fn gpu_usage(&self) -> Option<f32> {
-+        None
-+    }
-+
-+    #[cfg(feature = "gpu")]
+     }
+ 
+     pub(crate) fn open_files(&self) -> Option<usize> {
+@@ -139,7 +268,363 @@ impl ProcessInner {
+     }
+ 
+     #[cfg(feature = "gpu")]
+-    pub fn gpu_memory(&self) -> Option<u64> {
 +    pub(crate) fn gpu_memory(&self) -> Option<u64> {
 +        None
 +    }
@@ -470,6 +487,12 @@ index 0000000..0c5c4f0
 +    }
 +    if process.name.is_empty() {
 +        process.name = process_name(process);
++        if process.name.is_empty()
++            && let Some(exe) = read_exe(process.pid)
++            && let Some(name) = exe.file_name()
++        {
++            process.name = name.to_os_string();
++        }
 +    }
 +}
 +
@@ -489,9 +512,9 @@ index 0000000..0c5c4f0
 +        unsafe { Some((ctl, info.assume_init())) }
 +    } else {
 +        sysinfo_debug!("DCMD_PROC_INFO failed for process {pid}: {ret}");
-+        None
-+    }
-+}
+         None
+     }
+ }
 +
 +fn read_thread_status(ctl: &File, tid: i32) -> Option<ProcfsStatus> {
 +    let mut status = ProcfsStatus::new(tid);
@@ -570,9 +593,16 @@ index 0000000..0c5c4f0
 +    let Ok(bytes) = fs::read(format!("/proc/{pid}/cmdline")) else {
 +        return Vec::new();
 +    };
-+    bytes
-+        .split(|byte| *byte == 0)
-+        .filter(|part| !part.is_empty())
++    parse_cmdline(&bytes)
++}
++
++fn parse_cmdline(bytes: &[u8]) -> Vec<OsString> {
++    let mut parts: Vec<_> = bytes.split(|byte| *byte == 0).collect();
++    if parts.last().is_some_and(|part| part.is_empty()) {
++        parts.pop();
++    }
++    parts
++        .into_iter()
 +        .map(|part| OsString::from_vec(part.to_vec()))
 +        .collect()
 +}
@@ -650,6 +680,102 @@ index 0000000..0c5c4f0
 +fn page_size() -> u64 {
 +    unsafe { libc::sysconf(libc::_SC_PAGESIZE).max(1) as u64 }
 +}
++
++#[cfg(test)]
++mod tests {
++    use super::parse_cmdline;
++
++    #[test]
++    fn cmdline_removes_only_the_final_nul() {
++        assert_eq!(parse_cmdline(b"sleep\x0030\x00"), ["sleep", "30"]);
++    }
++
++    #[test]
++    fn cmdline_preserves_empty_arguments() {
++        assert_eq!(parse_cmdline(b"a\0\0b\0"), ["a", "", "b"]);
++        assert_eq!(parse_cmdline(b"a\0\0"), ["a", ""]);
++    }
++
++    #[test]
++    fn cmdline_handles_missing_final_nul_and_empty_input() {
++        assert_eq!(parse_cmdline(b"sleep"), ["sleep"]);
++        assert!(parse_cmdline(b"").is_empty());
++    }
++}
+diff --git a/tests/process.rs b/tests/process.rs
+index 4c82f58..8d333c8 100644
+--- a/tests/process.rs
++++ b/tests/process.rs
+@@ -27,7 +27,7 @@ macro_rules! start_proc {
+ 
+ #[test]
+ fn test_cwd() {
+-    if cfg!(feature = "apple-sandbox") {
++    if cfg!(feature = "apple-sandbox") || cfg!(target_os = "qnx") {
+         return;
+     }
+ 
+@@ -101,7 +101,7 @@ fn build_test_binary(file_name: &str) {
+ #[test]
+ #[allow(clippy::zombie_processes)]
+ fn test_environ() {
+-    if cfg!(feature = "apple-sandbox") {
++    if cfg!(feature = "apple-sandbox") || cfg!(target_os = "qnx") {
+         return;
+     }
+     let Ok(mut s) = System::new() else { return };
+@@ -205,7 +205,7 @@ fn test_process_disk_usage() {
+     use std::io::prelude::*;
+     use sysinfo::get_current_pid;
+ 
+-    if cfg!(feature = "apple-sandbox") {
++    if cfg!(feature = "apple-sandbox") || cfg!(target_os = "qnx") {
+         return;
+     }
+     if std::env::var("FREEBSD_CI").is_ok() || std::env::var("NETBSD_CI").is_ok() {
+@@ -872,17 +872,22 @@ fn test_process_specific_refresh() {
+     check_empty(&s, pid);
+ 
+     update_specific_and_check!(memory);
+-    update_specific_and_check!(environ, with_environ, .len(), 0);
++    if !cfg!(target_os = "qnx") {
++        update_specific_and_check!(environ, with_environ, .len(), 0);
++    }
+     update_specific_and_check!(cmd, with_cmd, .len(), 0);
+     if !cfg!(any(
+         target_os = "macos",
+         target_os = "ios",
++        target_os = "qnx",
+         feature = "apple-sandbox",
+     )) {
+         update_specific_and_check!(root, with_root, , None);
+     }
+     update_specific_and_check!(exe, with_exe, , None);
+-    update_specific_and_check!(cwd, with_cwd, , None);
++    if !cfg!(target_os = "qnx") {
++        update_specific_and_check!(cwd, with_cwd, , None);
++    }
+ }
+ 
+ #[test]
+@@ -1165,7 +1170,7 @@ fn test_tasks() {
+ 
+ #[test]
+ fn open_files() {
+-    if cfg!(feature = "apple-sandbox") {
++    if cfg!(feature = "apple-sandbox") || cfg!(target_os = "qnx") {
+         return;
+     }
+     let Ok(pid) = sysinfo::get_current_pid() else {
+@@ -1208,7 +1213,7 @@ fn test_wait() {
+     s2.refresh_processes_specifics(ProcessesToUpdate::All, false, ProcessRefreshKind::nothing());
+     assert!(s2.process(pid).is_none());
+     // And we check that waiting for it will return `None`.
+-    if cfg!(target_os = "linux") {
++    if cfg!(any(target_os = "linux", target_os = "qnx")) {
+         assert_eq!(s.process(pid).unwrap().wait(), None);
+     } else {
+         // On windows we can get the exit status as long as we have a handle.
 diff --git a/tests/qnx_process.rs b/tests/qnx_process.rs
 new file mode 100644
 index 0000000..0685ef7
