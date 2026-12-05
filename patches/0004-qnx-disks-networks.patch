@@ -1,16 +1,16 @@
-From f912f80573caf0d5af6e1b3de150f956168c9547 Mon Sep 17 00:00:00 2001
+From 939e53f056bee32715f613e39233d63c571db0cd Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:16:54 +0000
 Subject: [PATCH] qnx: add disks and networks backends
 
 ---
  src/unix/network_helper.rs |  14 +-
- src/unix/qnx/disk.rs       | 178 ++++++++++++++++++++++---
- src/unix/qnx/network.rs    | 266 ++++++++++++++++++++++++++++++++++---
- 3 files changed, 417 insertions(+), 41 deletions(-)
+ src/unix/qnx/disk.rs       | 252 +++++++++++++++++++++++++++++++---
+ src/unix/qnx/network.rs    | 272 ++++++++++++++++++++++++++++++++++---
+ 3 files changed, 496 insertions(+), 42 deletions(-)
 
 diff --git a/src/unix/network_helper.rs b/src/unix/network_helper.rs
-index c36fd58..9c1fdda 100644
+index c36fd587..9c1fdda1 100644
 --- a/src/unix/network_helper.rs
 +++ b/src/unix/network_helper.rs
 @@ -95,6 +95,14 @@ impl InterfaceAddressHelper {
@@ -49,16 +49,15 @@ index c36fd58..9c1fdda 100644
  unsafe fn parse_interface_address(ifap: &libc::ifaddrs) -> Option<MacAddr> {
      let sock_addr = ifap.ifa_addr;
 diff --git a/src/unix/qnx/disk.rs b/src/unix/qnx/disk.rs
-index 8225006..0833b5a 100644
+index 82250065..dda5fa71 100644
 --- a/src/unix/qnx/disk.rs
 +++ b/src/unix/qnx/disk.rs
-@@ -1,20 +1,38 @@
+@@ -1,51 +1,74 @@
  // Take a look at the license at the top of the repository in the LICENSE file.
  
 -use crate::{Disk, DiskKind, DiskRefreshKind, DiskUsage, Error};
 +use std::collections::HashSet;
 +use std::ffi::{OsStr, OsString};
-+use std::os::unix::ffi::OsStringExt;
 +use std::os::unix::fs::MetadataExt;
 +use std::path::{Path, PathBuf};
  
@@ -78,6 +77,7 @@ index 8225006..0833b5a 100644
 +    total_space: u64,
 +    available_space: u64,
 +    pub(crate) file_system: OsString,
++    is_network: bool,
 +    is_read_only: bool,
  }
  
@@ -93,11 +93,20 @@ index 8225006..0833b5a 100644
 +            total_space: 0,
 +            available_space: 0,
 +            file_system: OsString::new(),
++            is_network: false,
 +            is_read_only: false,
          }
      }
  }
-@@ -25,27 +43,27 @@ impl DiskInner {
+ 
+ impl DiskInner {
+     pub(crate) fn kind(&self) -> DiskKind {
+-        DiskKind::Unknown(-1)
++        if self.is_network {
++            DiskKind::Network
++        } else {
++            DiskKind::Unknown(-1)
++        }
      }
  
      pub(crate) fn name(&self) -> &OsStr {
@@ -131,7 +140,7 @@ index 8225006..0833b5a 100644
      }
  
      pub(crate) fn is_removable(&self) -> bool {
-@@ -53,10 +71,15 @@ impl DiskInner {
+@@ -53,10 +76,15 @@ impl DiskInner {
      }
  
      pub(crate) fn is_read_only(&self) -> bool {
@@ -149,7 +158,7 @@ index 8225006..0833b5a 100644
          true
      }
  
-@@ -67,14 +90,36 @@ impl DiskInner {
+@@ -67,14 +95,44 @@ impl DiskInner {
  
  impl crate::unix::DisksInner {
      pub(crate) fn new() -> Result<Self, Error> {
@@ -166,10 +175,18 @@ index 8225006..0833b5a 100644
 +        remove_not_listed_disks: bool,
 +        refresh_kind: DiskRefreshKind,
      ) {
-+        let mount_points = discover_mount_points();
++        let mount_entries = discover_mount_entries();
 +        let mut seen = HashSet::new();
 +
-+        for mount_point in mount_points {
++        for mount_entry in mount_entries {
++            let is_network = mount_entry.is_network_filesystem();
++            // Unlike statvfs(2), this classification uses only procfs and the
++            // resource-manager owner PID, so excluded NFS/CIFS mounts are never
++            // touched and cannot block on an unreachable server.
++            if is_network && !refresh_kind.network() {
++                continue;
++            }
++            let mount_point = mount_entry.path;
 +            seen.insert(mount_point.clone());
 +            if let Some(position) = self
 +                .disks
@@ -177,7 +194,7 @@ index 8225006..0833b5a 100644
 +                .position(|disk| disk.inner.mount_point == mount_point)
 +            {
 +                self.disks[position].inner.refresh_specifics(refresh_kind);
-+            } else if let Some(disk) = new_disk(mount_point, refresh_kind) {
++            } else if let Some(disk) = new_disk(mount_point, is_network, refresh_kind) {
 +                self.disks.push(disk);
 +            }
 +        }
@@ -189,7 +206,7 @@ index 8225006..0833b5a 100644
      }
  
      pub(crate) fn list(&self) -> &[Disk] {
-@@ -85,3 +130,102 @@ impl crate::unix::DisksInner {
+@@ -85,3 +143,161 @@ impl crate::unix::DisksInner {
          &mut self.disks
      }
  }
@@ -205,8 +222,12 @@ index 8225006..0833b5a 100644
 +        .collect()
 +}
 +
-+fn new_disk(mount_point: PathBuf, refresh_kind: DiskRefreshKind) -> Option<Disk> {
++fn new_disk(mount_point: PathBuf, is_network: bool, refresh_kind: DiskRefreshKind) -> Option<Disk> {
 +    let c_mount_point = os_to_c_chars(mount_point.as_os_str());
++    // QNX has no mount table carrying filesystem type strings. A statvfs probe
++    // is therefore the only local type/validity check available to the backend.
++    // Network mounts were already classified and filtered before this point.
++    let probe = unsafe { statvfs_mount(&c_mount_point) }?;
 +    let metadata = std::fs::metadata(&mount_point).ok();
 +    let mut inner = DiskInner {
 +        name: mount_point.as_os_str().to_os_string(),
@@ -215,7 +236,8 @@ index 8225006..0833b5a 100644
 +        mount_point,
 +        total_space: 0,
 +        available_space: 0,
-+        file_system: OsString::new(),
++        file_system: c_buf_to_os_string(&probe.f_basetype),
++        is_network,
 +        is_read_only: false,
 +    };
 +    if refresh_kind.storage() {
@@ -226,12 +248,20 @@ index 8225006..0833b5a 100644
 +    Some(Disk { inner })
 +}
 +
-+unsafe fn refresh_storage(disk: &mut DiskInner) {
++unsafe fn statvfs_mount(c_mount_point: &[libc::c_char]) -> Option<libc::statvfs> {
 +    let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
-+    if unsafe { libc::statvfs(disk.c_mount_point.as_ptr(), &mut vfs) } != 0 {
++    if unsafe { libc::statvfs(c_mount_point.as_ptr(), &mut vfs) } != 0 {
 +        sysinfo_debug!("statvfs failed for a QNX mount point");
-+        return;
++        None
++    } else {
++        Some(vfs)
 +    }
++}
++
++unsafe fn refresh_storage(disk: &mut DiskInner) {
++    let Some(vfs) = (unsafe { statvfs_mount(&disk.c_mount_point) }) else {
++        return;
++    };
 +    let fragment_size = if vfs.f_frsize != 0 {
 +        vfs.f_frsize as u64
 +    } else {
@@ -243,25 +273,65 @@ index 8225006..0833b5a 100644
 +    disk.is_read_only = (vfs.f_flag & libc::ST_RDONLY) != 0;
 +}
 +
-+fn discover_mount_points() -> Vec<PathBuf> {
-+    let mut out = vec![PathBuf::from("/")];
++struct MountEntry {
++    path: PathBuf,
++    owner_pids: Vec<i32>,
++}
++
++impl MountEntry {
++    fn is_network_filesystem(&self) -> bool {
++        self.owner_pids
++            .iter()
++            .any(|pid| process_is_network_filesystem(*pid))
++    }
++}
++
++fn discover_mount_entries() -> Vec<MountEntry> {
++    let mut out = vec![MountEntry {
++        path: PathBuf::from("/"),
++        owner_pids: Vec::new(),
++    }];
 +    scan_proc_mount(Path::new("/proc/mount"), PathBuf::from("/"), &mut out, 0);
-+    out.sort();
-+    out.dedup();
++    out.sort_by(|a, b| a.path.cmp(&b.path));
++    out.dedup_by(|a, b| a.path == b.path);
 +    out
 +}
 +
-+fn scan_proc_mount(dir: &Path, mount: PathBuf, out: &mut Vec<PathBuf>, depth: usize) {
++fn scan_proc_mount(dir: &Path, mount: PathBuf, out: &mut Vec<MountEntry>, depth: usize) {
 +    if depth > 8 {
 +        return;
 +    }
 +    let Ok(entries) = std::fs::read_dir(dir) else {
 +        return;
 +    };
-+    for entry in entries.flatten() {
++    let entries = entries.flatten().collect::<Vec<_>>();
++
++    // In QNX's /proc/mount tree, comma-separated numeric entries are the
++    // resource-manager registrations for the pathname represented by their
++    // parent directory. Named entries only form the path hierarchy; they are
++    // mount points themselves when they contain at least one numeric child.
++    let owner_pids = entries
++        .iter()
++        .filter_map(|entry| numeric_mount_owner(entry.file_name().as_encoded_bytes()))
++        .collect::<Vec<_>>();
++    if !owner_pids.is_empty() && mount != Path::new("/") && mount != Path::new("/proc") {
++        out.push(MountEntry {
++            path: mount.clone(),
++            owner_pids,
++        });
++    }
++
++    for entry in entries {
 +        let name = entry.file_name();
 +        let bytes = name.as_encoded_bytes();
-+        if bytes.is_empty() || is_numeric_mount_entry(bytes) {
++        if bytes.is_empty() || numeric_mount_owner(bytes).is_some() {
++            continue;
++        }
++        let is_dir = entry
++            .file_type()
++            .map(|file_type| file_type.is_dir())
++            .unwrap_or(false);
++        if !is_dir {
 +            continue;
 +        }
 +        let child_mount = if mount.as_os_str() == "/" {
@@ -269,31 +339,37 @@ index 8225006..0833b5a 100644
 +        } else {
 +            mount.join(&name)
 +        };
-+        let child_proc = entry.path();
-+        let is_dir = entry
-+            .file_type()
-+            .map(|file_type| file_type.is_dir())
-+            .unwrap_or(false);
-+        if child_mount != Path::new("/proc") {
-+            out.push(child_mount.clone());
-+        }
-+        if is_dir {
-+            scan_proc_mount(&child_proc, child_mount, out, depth + 1);
-+        }
++        scan_proc_mount(&entry.path(), child_mount, out, depth + 1);
 +    }
 +}
 +
-+fn is_numeric_mount_entry(bytes: &[u8]) -> bool {
-+    bytes
-+        .first()
-+        .is_some_and(|b| b.is_ascii_digit() || *b == b'-')
-+        && bytes.iter().any(|b| *b == b',')
-+        && bytes
-+            .iter()
-+            .all(|b| b.is_ascii_digit() || *b == b',' || *b == b'-')
++fn numeric_mount_owner(bytes: &[u8]) -> Option<i32> {
++    let text = std::str::from_utf8(bytes).ok()?;
++    let mut parts = text.split(',');
++    let values = [
++        parts.next()?.parse::<i64>().ok()?,
++        parts.next()?.parse::<i64>().ok()?,
++        parts.next()?.parse::<i64>().ok()?,
++        parts.next()?.parse::<i64>().ok()?,
++        parts.next()?.parse::<i64>().ok()?,
++    ];
++    if parts.next().is_some() {
++        return None;
++    }
++    i32::try_from(values[1]).ok()
++}
++
++fn process_is_network_filesystem(pid: i32) -> bool {
++    let path = format!("/proc/{pid}/cmdline");
++    let Ok(cmdline) = std::fs::read(path) else {
++        return false;
++    };
++    let command = cmdline.split(|byte| *byte == 0).next().unwrap_or_default();
++    let command = String::from_utf8_lossy(command).to_ascii_lowercase();
++    command.contains("fs-nfs") || command.contains("fs-cifs") || command.contains("smb")
 +}
 diff --git a/src/unix/qnx/network.rs b/src/unix/qnx/network.rs
-index f042087..b6965c8 100644
+index f042087b..6f31ee2c 100644
 --- a/src/unix/qnx/network.rs
 +++ b/src/unix/qnx/network.rs
 @@ -1,9 +1,14 @@
@@ -313,7 +389,7 @@ index f042087..b6965c8 100644
  
  pub(crate) struct NetworksInner {
      pub(crate) interfaces: HashMap<OsString, NetworkData>,
-@@ -20,30 +25,247 @@ impl NetworksInner {
+@@ -20,30 +25,253 @@ impl NetworksInner {
          &self.interfaces
      }
  
@@ -334,6 +410,12 @@ index f042087..b6965c8 100644
 +            for interface in self.interfaces.values_mut() {
 +                interface.inner.updated = false;
 +            }
++        }
++        // refresh_networks_addresses only writes interfaces for which it finds
++        // at least one address. Clear first so an interface whose last address
++        // was removed does not keep reporting the stale value.
++        for interface in self.interfaces.values_mut() {
++            interface.inner.ip_networks.clear();
 +        }
 +        refresh_networks_addresses(&mut self.interfaces);
 +    }
