@@ -1,21 +1,21 @@
-From 7cfbf72b6186a77e701e347a4af8a8ab5de3b034 Mon Sep 17 00:00:00 2001
+From 6800d4150eca3c2bdbfd2e7509a49abe69597fbf Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
-Date: Sat, 5 Dec 2026 22:10:10 +0000
+Date: Sat, 5 Dec 2026 22:21:42 +0000
 Subject: [PATCH] qnx: add system memory and CPU backends
 
 ---
- src/unix/qnx/cpu.rs    | 209 ++++++++++++++++++++++
- src/unix/qnx/system.rs | 389 +++++++++++++++++++++++++++++++++++++++++
- 2 files changed, 598 insertions(+)
+ src/unix/qnx/cpu.rs    | 216 +++++++++++++++++++++++++
+ src/unix/qnx/system.rs | 352 +++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 568 insertions(+)
  create mode 100644 src/unix/qnx/cpu.rs
  create mode 100644 src/unix/qnx/system.rs
 
 diff --git a/src/unix/qnx/cpu.rs b/src/unix/qnx/cpu.rs
 new file mode 100644
-index 0000000..2d3fc31
+index 0000000..a1f67ab
 --- /dev/null
 +++ b/src/unix/qnx/cpu.rs
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,216 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +use crate::{Cpu, CpuRefreshKind};
@@ -24,11 +24,9 @@ index 0000000..2d3fc31
 +use std::ptr;
 +
 +use super::ffi;
-+use super::system::{
-+    cpu_count, read_u32_raw, read_u16_raw, syspage, syspage_array, syspage_string,
-+};
++use super::system::{cpu_count, syspage_string};
 +
-+use libc::{c_void, close, open, timespec, O_RDONLY};
++use libc::{O_RDONLY, c_void, close, open, timespec};
 +
 +pub(crate) struct CpusWrapper {
 +    pub(crate) global_cpu_usage: f32,
@@ -70,7 +68,12 @@ index 0000000..2d3fc31
 +                };
 +                let brand = unsafe { cpu_brand(position) }.unwrap_or_default();
 +                self.cpus.push(Cpu {
-+                    inner: CpuInner::new(format!("cpu {position}"), String::new(), brand, frequency),
++                    inner: CpuInner::new(
++                        format!("cpu {position}"),
++                        String::new(),
++                        brand,
++                        frequency,
++                    ),
 +                });
 +            }
 +            self.got_cpu_frequency = refresh_kind.frequency();
@@ -95,10 +98,14 @@ index 0000000..2d3fc31
 +            return;
 +        };
 +
++        let idle_times = (0..self.cpus.len())
++            .map(|position| self.read_idle_time(position))
++            .collect::<Vec<_>>();
++
 +        let mut total_usage = 0_f32;
 +        let mut measured_cpus = 0_usize;
 +        for (position, cpu) in self.cpus.iter_mut().enumerate() {
-+            let Some(idle_time) = self.read_idle_time(position) else {
++            let Some(idle_time) = idle_times[position] else {
 +                continue;
 +            };
 +            let sample = &mut self.idle_samples[position];
@@ -134,7 +141,7 @@ index 0000000..2d3fc31
 +                ptr::null_mut(),
 +            )
 +        };
-+        (result == 0).then(|| status.sutime())
++        (result == 0 && status.tid() == cpu as i32 + 1).then(|| status.sutime())
 +    }
 +}
 +
@@ -190,26 +197,26 @@ index 0000000..2d3fc31
 +
 +unsafe fn cpu_frequency(cpu: usize) -> u64 {
 +    unsafe {
-+        let Some(syspage) = syspage() else {
++        let Some(syspage) = ffi::syspage() else {
 +            return 0;
 +        };
-+        let Some(cpuinfo) = syspage_array(&(*syspage).cpuinfo) else {
++        let Some(cpuinfo) = ffi::cpuinfo_array(syspage) else {
 +            return 0;
 +        };
 +        let Some(entry) = cpuinfo.entry(cpu) else {
 +            return 0;
 +        };
-+        u64::from(read_u32_raw(entry, ffi::CpuinfoOffsets::SPEED))
++        u64::from(ffi::read_u32_at(entry, ffi::CpuinfoOffsets::SPEED))
 +    }
 +}
 +
 +unsafe fn cpu_brand(cpu: usize) -> Option<String> {
 +    unsafe {
-+        let syspage = syspage()?;
-+        let cpuinfo = syspage_array(&(*syspage).cpuinfo)?;
++        let syspage = ffi::syspage()?;
++        let cpuinfo = ffi::cpuinfo_array(syspage)?;
 +        let entry = cpuinfo.entry(cpu)?;
-+        let name_offset = read_u16_raw(entry, ffi::CpuinfoOffsets::NAME);
-+        syspage_string(name_offset)
++        let name_offset = ffi::read_u16_at(entry, ffi::CpuinfoOffsets::NAME);
++        syspage_string(syspage, name_offset)
 +    }
 +}
 +
@@ -227,10 +234,10 @@ index 0000000..2d3fc31
 +}
 diff --git a/src/unix/qnx/system.rs b/src/unix/qnx/system.rs
 new file mode 100644
-index 0000000..ce67719
+index 0000000..1c2a634
 --- /dev/null
 +++ b/src/unix/qnx/system.rs
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,352 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +use crate::{
@@ -241,16 +248,53 @@ index 0000000..ce67719
 +use std::collections::HashMap;
 +use std::ffi::CStr;
 +use std::mem::MaybeUninit;
-+use std::ptr;
 +use std::time::Duration;
 +
 +use crate::sys::cpu::CpusWrapper;
 +
 +use super::ffi;
 +
-+use libc::{c_char, c_int};
++use libc::c_char;
 +
-+#[doc = include_str!("../../../../md_doc/minimum_cpu_update_interval.md")]
++declare_signals! {
++    libc::c_int,
++    Signal::Hangup => libc::SIGHUP,
++    Signal::Interrupt => libc::SIGINT,
++    Signal::Quit => libc::SIGQUIT,
++    Signal::Illegal => libc::SIGILL,
++    Signal::Trap => libc::SIGTRAP,
++    Signal::Abort => libc::SIGABRT,
++    Signal::Bus => libc::SIGBUS,
++    Signal::FloatingPointException => libc::SIGFPE,
++    Signal::Kill => libc::SIGKILL,
++    Signal::User1 => libc::SIGUSR1,
++    Signal::Segv => libc::SIGSEGV,
++    Signal::User2 => libc::SIGUSR2,
++    Signal::Pipe => libc::SIGPIPE,
++    Signal::Alarm => libc::SIGALRM,
++    Signal::Term => libc::SIGTERM,
++    Signal::Child => libc::SIGCHLD,
++    Signal::Continue => libc::SIGCONT,
++    Signal::Stop => libc::SIGSTOP,
++    Signal::TSTP => libc::SIGTSTP,
++    Signal::TTIN => libc::SIGTTIN,
++    Signal::TTOU => libc::SIGTTOU,
++    Signal::Urgent => libc::SIGURG,
++    Signal::XCPU => libc::SIGXCPU,
++    Signal::XFSZ => libc::SIGXFSZ,
++    Signal::VirtualAlarm => libc::SIGVTALRM,
++    Signal::Profiling => libc::SIGPROF,
++    Signal::Winch => libc::SIGWINCH,
++    Signal::IO => libc::SIGIO,
++    Signal::Poll => libc::SIGPOLL,
++    Signal::Power => libc::SIGPWR,
++    Signal::Sys => libc::SIGSYS,
++    _ => None,
++}
++
++#[doc = include_str!("../../../md_doc/supported_signals.md")]
++pub const SUPPORTED_SIGNALS: &[crate::Signal] = supported_signals();
++#[doc = include_str!("../../../md_doc/minimum_cpu_update_interval.md")]
 +pub const MINIMUM_CPU_UPDATE_INTERVAL: Duration = Duration::from_millis(200);
 +
 +pub(crate) struct SystemInner {
@@ -313,11 +357,7 @@ index 0000000..ce67719
 +        processes_to_update: ProcessesToUpdate<'_>,
 +        refresh_kind: ProcessRefreshKind,
 +    ) -> usize {
-+        super::process::refresh_processes(
-+            &mut self.process_list,
-+            processes_to_update,
-+            refresh_kind,
-+        )
++        super::process::refresh_processes(&mut self.process_list, processes_to_update, refresh_kind)
 +    }
 +
 +    pub(crate) fn processes(&self) -> &HashMap<Pid, Process> {
@@ -369,24 +409,24 @@ index 0000000..ce67719
 +    }
 +
 +    pub(crate) fn uptime() -> Result<u64, Error> {
-+        let boot_time = Self::boot_time()?;
 +        unsafe {
-+            let now = libc::time(ptr::null_mut());
-+            if now < 0 {
-+                return Err(Error::Other("failed to retrieve current time".into()));
++            let mut time = MaybeUninit::<libc::timespec>::uninit();
++            if libc::clock_gettime(libc::CLOCK_MONOTONIC, time.as_mut_ptr()) != 0 {
++                return Err(Error::Other("failed to retrieve monotonic time".into()));
 +            }
-+            Ok((now as u64).saturating_sub(boot_time))
++            let time = time.assume_init();
++            (time.tv_sec >= 0)
++                .then_some(time.tv_sec as u64)
++                .ok_or_else(|| Error::Other("monotonic time is negative".into()))
 +        }
 +    }
 +
 +    pub(crate) fn boot_time() -> Result<u64, Error> {
 +        unsafe {
-+            let Some(syspage) = syspage() else {
++            let Some(syspage) = ffi::syspage() else {
 +                return Err(Error::Other("QNX system page is unavailable".into()));
 +            };
-+            let qtime = syspage
-+                .cast::<u8>()
-+                .add(usize::from((*syspage).qtime.entry_off))
++            let qtime = ffi::syspage_ptr_at(syspage, usize::from(syspage.as_ref().qtime.entry_off))
 +                .cast::<libc::qtime_entry>();
 +            Ok(u64::from((*qtime).boot_time))
 +        }
@@ -445,7 +485,9 @@ index 0000000..ce67719
 +    }
 +
 +    pub(crate) fn physical_core_count() -> Result<usize, Error> {
-+        Ok(cpu_count())
++        Err(Error::Other(
++            "QNX does not expose physical CPU topology through the system page".into(),
++        ))
 +    }
 +
 +    pub(crate) fn open_files_limit() -> Result<usize, Error> {
@@ -462,8 +504,8 @@ index 0000000..ce67719
 +
 +pub(crate) fn cpu_count() -> usize {
 +    unsafe {
-+        if let Some(syspage) = syspage() {
-+            let count = usize::from((*syspage).num_cpu);
++        if let Some(syspage) = ffi::syspage() {
++            let count = usize::from(syspage.as_ref().num_cpu);
 +            if count != 0 {
 +                return count;
 +            }
@@ -473,105 +515,33 @@ index 0000000..ce67719
 +    }
 +}
 +
-+pub(crate) unsafe fn syspage() -> Option<*const libc::syspage_entry> {
++pub(crate) unsafe fn syspage_string(
++    syspage: std::ptr::NonNull<ffi::SyspageHeader>,
++    offset: u16,
++) -> Option<String> {
 +    unsafe {
-+        let syspage = libc::_syspage_ptr;
-+        if syspage.is_null() {
-+            None
-+        } else {
-+            Some(syspage.cast_const())
-+        }
-+    }
-+}
-+
-+#[derive(Clone, Copy)]
-+pub(crate) struct SyspageArray {
-+    base: *const u8,
-+    entry_size: usize,
-+    element_size: usize,
-+}
-+
-+impl SyspageArray {
-+    pub(crate) fn len(&self) -> usize {
-+        if self.element_size == 0 {
-+            0
-+        } else {
-+            self.entry_size / self.element_size
-+        }
-+    }
-+
-+    pub(crate) fn entry(&self, index: usize) -> Option<*const u8> {
-+        if index >= self.len() {
-+            return None;
-+        }
-+        Some(unsafe { self.base.add(index * self.element_size) })
-+    }
-+}
-+
-+// libc 0.2.191 keeps syspage_array_info's fields private. The QNX system page
-+// layout nevertheless fixes them as three native-endian u16 values in this order.
-+pub(crate) unsafe fn syspage_array(info: &libc::syspage_array_info) -> Option<SyspageArray> {
-+    unsafe {
-+        let syspage = syspage()?;
-+        let raw = (info as *const libc::syspage_array_info).cast::<u8>();
-+        let entry_off = read_u16_raw(raw, 0);
-+        let entry_size = read_u16_raw(raw, 2);
-+        let element_size = read_u16_raw(raw, 4);
-+        if entry_off == 0 || entry_size == 0 || element_size == 0 {
-+            return None;
-+        }
-+        Some(SyspageArray {
-+            base: syspage.cast::<u8>().add(usize::from(entry_off)),
-+            entry_size: usize::from(entry_size),
-+            element_size: usize::from(element_size),
-+        })
-+    }
-+}
-+
-+pub(crate) unsafe fn syspage_string(offset: u16) -> Option<String> {
-+    unsafe {
-+        let syspage = syspage()?;
-+        let strings = syspage
-+            .cast::<u8>()
-+            .add(usize::from((*syspage).strings.entry_off))
-+            .add(usize::from(offset));
-+        if strings.is_null() {
-+            return None;
-+        }
-+        CStr::from_ptr(strings.cast::<c_char>())
++        CStr::from_ptr(ffi::syspage_strings(syspage).add(usize::from(offset)))
 +            .to_str()
 +            .ok()
 +            .map(str::to_owned)
 +    }
 +}
 +
-+pub(crate) unsafe fn read_u16_raw(ptr: *const u8, offset: usize) -> u16 {
-+    unsafe { ptr::read_unaligned(ptr.add(offset).cast::<u16>()) }
-+}
-+
-+pub(crate) unsafe fn read_u32_raw(ptr: *const u8, offset: usize) -> u32 {
-+    unsafe { ptr::read_unaligned(ptr.add(offset).cast::<u32>()) }
-+}
-+
-+pub(crate) unsafe fn read_u64_raw(ptr: *const u8, offset: usize) -> u64 {
-+    unsafe { ptr::read_unaligned(ptr.add(offset).cast::<u64>()) }
-+}
-+
 +unsafe fn total_memory_from_syspage() -> Option<u64> {
 +    unsafe {
-+        let syspage = syspage()?;
-+        let asinfo = syspage_array(&(*syspage).asinfo)?;
++        let syspage = ffi::syspage()?;
++        let asinfo = ffi::asinfo_array(syspage)?;
 +        let mut total = 0_u64;
 +        for index in 0..asinfo.len() {
 +            let Some(entry) = asinfo.entry(index) else {
 +                continue;
 +            };
-+            let name_offset = read_u16_raw(entry, ffi::AsinfoOffsets::NAME);
-+            if syspage_string(name_offset).as_deref() != Some("ram") {
++            let name_offset = ffi::read_u16_at(entry, ffi::AsinfoOffsets::NAME);
++            if syspage_string(syspage, name_offset).as_deref() != Some("ram") {
 +                continue;
 +            }
-+            let start = read_u64_raw(entry, ffi::AsinfoOffsets::START);
-+            let end = read_u64_raw(entry, ffi::AsinfoOffsets::END);
++            let start = ffi::read_u64_at(entry, ffi::AsinfoOffsets::START);
++            let end = ffi::read_u64_at(entry, ffi::AsinfoOffsets::END);
 +            if end >= start {
 +                total = total.saturating_add(end - start + 1);
 +            }

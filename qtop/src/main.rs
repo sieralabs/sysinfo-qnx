@@ -34,13 +34,14 @@ fn main() {
         eprintln!("qtop: network initialization failed");
         std::process::exit(1);
     };
+    let mut last_network_refresh = Instant::now();
 
     if once {
         sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
         system.refresh_all();
         disks.refresh(true);
-        networks.refresh(true);
-        print!("{}", render(&system, &disks, &networks));
+        let network_sample = refresh_networks(&mut networks, &mut last_network_refresh);
+        print!("{}", render(&system, &disks, &networks, network_sample));
         return;
     }
 
@@ -48,15 +49,18 @@ fn main() {
         let started = Instant::now();
         system.refresh_all();
         disks.refresh(true);
-        networks.refresh(true);
-        print!("\x1b[2J\x1b[H{}", render(&system, &disks, &networks));
+        let network_sample = refresh_networks(&mut networks, &mut last_network_refresh);
+        print!(
+            "\x1b[2J\x1b[H{}",
+            render(&system, &disks, &networks, network_sample)
+        );
         let _ = io::stdout().flush();
         let elapsed = started.elapsed();
         sleep(REFRESH_INTERVAL.saturating_sub(elapsed));
     }
 }
 
-fn render(system: &System, disks: &Disks, networks: &Networks) -> String {
+fn render(system: &System, disks: &Disks, networks: &Networks, network_sample_secs: f64) -> String {
     let mut out = String::new();
     let name = System::name().unwrap_or_else(|_| "unknown".into());
     let os_version = System::os_version().unwrap_or_else(|_| "unknown".into());
@@ -113,7 +117,7 @@ fn render(system: &System, disks: &Disks, networks: &Networks) -> String {
         out.push_str(&format!(
             "{:<7} {:>5} {:>5.1} {:>7} {:>3} {:<8} {}\n",
             process.pid().as_u32(),
-            fit(os_str(process.name()).as_str(), 12),
+            fit(&terminal_safe(os_str(process.name()).as_str()), 12),
             process.cpu_usage(),
             human_bytes(process.memory()),
             threads,
@@ -131,7 +135,10 @@ fn render(system: &System, disks: &Disks, networks: &Networks) -> String {
         let used = total.saturating_sub(disk.available_space());
         out.push_str(&format!(
             "{:<18} {:>9}/{:<9} {:>5.1}%\n",
-            fit(&disk.mount_point().display().to_string(), 18),
+            fit(
+                &terminal_safe(&disk.mount_point().display().to_string()),
+                18
+            ),
             human_bytes(used),
             human_bytes(total),
             percent(used, total)
@@ -143,9 +150,9 @@ fn render(system: &System, disks: &Disks, networks: &Networks) -> String {
     for (interface, data) in networks.iter().take(2) {
         out.push_str(&format!(
             "{:<18} {:>9}/s {:>9}/s {}/{}\n",
-            fit(os_str(interface).as_str(), 18),
-            human_bytes(data.received()),
-            human_bytes(data.transmitted()),
+            fit(&terminal_safe(os_str(interface).as_str()), 18),
+            human_bytes(rate(data.received(), network_sample_secs)),
+            human_bytes(rate(data.transmitted(), network_sample_secs)),
             human_bytes(data.total_received()),
             human_bytes(data.total_transmitted())
         ));
@@ -160,7 +167,7 @@ fn render(system: &System, disks: &Disks, networks: &Networks) -> String {
         for thread in threads {
             out.push_str(&format!(
                 "{:<18} {:>3} {:<7} {:<9} {:>3} {}\n",
-                fit(&thread.name, 18),
+                fit(&terminal_safe(&thread.name), 18),
                 thread.priority,
                 thread.policy,
                 thread.state,
@@ -170,6 +177,25 @@ fn render(system: &System, disks: &Disks, networks: &Networks) -> String {
         }
     }
     out
+}
+
+fn refresh_networks(networks: &mut Networks, last_refresh: &mut Instant) -> f64 {
+    let now = Instant::now();
+    networks.refresh(true);
+    let elapsed = now.duration_since(*last_refresh).as_secs_f64();
+    *last_refresh = now;
+    elapsed.max(0.001)
+}
+
+fn rate(bytes: u64, seconds: f64) -> u64 {
+    (bytes as f64 / seconds) as u64
+}
+
+fn terminal_safe(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
 }
 
 fn percent(part: u64, total: u64) -> f32 {
