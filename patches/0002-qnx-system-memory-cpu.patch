@@ -1,18 +1,18 @@
-From 16dbfdc3390a01583c955166ce5e22ed891e3c57 Mon Sep 17 00:00:00 2001
+From 2574b932fa528e10b06ac0fd7ac207a25bbd00e3 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:36:08 +0000
 Subject: [PATCH] qnx: add system memory and CPU backends
 
 ---
- src/unix/qnx/cpu.rs    | 203 +++++++++++++++++++++++++++++-
+ src/unix/qnx/cpu.rs    | 219 ++++++++++++++++++++++++++++++++-
  src/unix/qnx/system.rs | 273 +++++++++++++++++++++++++++++------------
- 2 files changed, 394 insertions(+), 82 deletions(-)
+ 2 files changed, 410 insertions(+), 82 deletions(-)
 
 diff --git a/src/unix/qnx/cpu.rs b/src/unix/qnx/cpu.rs
-index 9ef70f6..a1f67ab 100644
+index 9ef70f6..d66b631 100644
 --- a/src/unix/qnx/cpu.rs
 +++ b/src/unix/qnx/cpu.rs
-@@ -1,25 +1,216 @@
+@@ -1,25 +1,232 @@
  // Take a look at the license at the top of the repository in the LICENSE file.
  
 -pub(crate) struct CpuInner;
@@ -68,7 +68,7 @@ index 9ef70f6..a1f67ab 100644
 +                self.cpus.push(Cpu {
 +                    inner: CpuInner::new(
 +                        format!("cpu {position}"),
-+                        String::new(),
++                        cpu_vendor_id(),
 +                        brand,
 +                        frequency,
 +                    ),
@@ -196,6 +196,22 @@ index 9ef70f6..a1f67ab 100644
 -        ""
 +        &self.brand
 +    }
++}
++
++fn cpu_vendor_id() -> String {
++    #[cfg(target_arch = "x86_64")]
++    unsafe {
++        let result = core::arch::x86_64::__cpuid(0);
++        let mut bytes = Vec::with_capacity(12);
++        bytes.extend_from_slice(&result.ebx.to_ne_bytes());
++        bytes.extend_from_slice(&result.edx.to_ne_bytes());
++        bytes.extend_from_slice(&result.ecx.to_ne_bytes());
++        return String::from_utf8_lossy(&bytes)
++            .trim_end_matches('\0')
++            .to_owned();
++    }
++    #[cfg(not(target_arch = "x86_64"))]
++    String::new()
 +}
 +
 +unsafe fn cpu_frequency(cpu: usize) -> u64 {
