@@ -62,6 +62,7 @@ The implementation is read-only except for the public `kill` API, which uses the
 | parent, UID, GID, thread count, times | `DCMD_PROC_INFO` | real and effective IDs come from `uid/gid` and `euid/egid` |
 | executable | `/proc/<pid>/exefile` | NUL-trimmed path bytes, with symlink-target tolerance |
 | command line | `/proc/<pid>/cmdline` | NUL-separated arguments, including empty interior arguments |
+| name | executable basename, falling back to basename of argv zero | QNX has no separate bounded process-name field |
 | resident memory | `as_stats.rss` in `/proc/<pid>/vmstat` | page count converted with `_SC_PAGESIZE` |
 | virtual memory | `as_stats.map_size` in `/proc/<pid>/vmstat` | page count converted with `_SC_PAGESIZE` |
 | status | first returned thread state | QNX state values are mapped into `ProcessStatus` |
