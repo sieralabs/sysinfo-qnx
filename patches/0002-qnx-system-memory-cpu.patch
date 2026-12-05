@@ -1,12 +1,12 @@
-From 2574b932fa528e10b06ac0fd7ac207a25bbd00e3 Mon Sep 17 00:00:00 2001
+From 75bc9da804585a5654d20b2e6d151bd527823fba Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:36:08 +0000
 Subject: [PATCH] qnx: add system memory and CPU backends
 
 ---
- src/unix/qnx/cpu.rs    | 219 ++++++++++++++++++++++++++++++++-
- src/unix/qnx/system.rs | 273 +++++++++++++++++++++++++++++------------
- 2 files changed, 410 insertions(+), 82 deletions(-)
+ src/unix/qnx/cpu.rs    | 219 +++++++++++++++++++++++++++++++-
+ src/unix/qnx/system.rs | 276 +++++++++++++++++++++++++++++------------
+ 2 files changed, 413 insertions(+), 82 deletions(-)
 
 diff --git a/src/unix/qnx/cpu.rs b/src/unix/qnx/cpu.rs
 index 9ef70f6..d66b631 100644
@@ -252,7 +252,7 @@ index 9ef70f6..d66b631 100644
      }
  }
 diff --git a/src/unix/qnx/system.rs b/src/unix/qnx/system.rs
-index cf8b038..f4161f2 100644
+index cf8b038..dd447da 100644
 --- a/src/unix/qnx/system.rs
 +++ b/src/unix/qnx/system.rs
 @@ -6,8 +6,16 @@ use crate::{
@@ -548,7 +548,7 @@ index cf8b038..f4161f2 100644
                  }
              }
          }
-@@ -226,28 +272,103 @@ impl SystemInner {
+@@ -226,28 +272,106 @@ impl SystemInner {
      }
  
      pub(crate) fn open_files_limit() -> Result<usize, Error> {
@@ -603,7 +603,10 @@ index cf8b038..f4161f2 100644
 +                continue;
 +            };
 +            let name_offset = ffi::read_u16_at(entry, ffi::AsinfoOffsets::NAME);
-+            if syspage_string(syspage, name_offset).as_deref() != Some("ram") {
++            let Some(name) = syspage_string(syspage, name_offset) else {
++                continue;
++            };
++            if name.rsplit('/').next() != Some("ram") {
 +                continue;
 +            }
 +            let start = ffi::read_u64_at(entry, ffi::AsinfoOffsets::START);
