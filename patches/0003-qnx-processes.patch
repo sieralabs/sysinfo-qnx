@@ -1,4 +1,4 @@
-From 787d5b7f36edcbc6afee6f7b2edc969e907f5de0 Mon Sep 17 00:00:00 2001
+From 5b6fd097714438fac78bf7783411373a0e8d20b6 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:27:32 +0000
 Subject: [PATCH] qnx: add process backend
@@ -6,10 +6,11 @@ Subject: [PATCH] qnx: add process backend
 Implement process enumeration and refresh through /proc ctl devctl commands, executable and command-line readers, vmstat memory parsing, CPU deltas, process status mapping, process-local thread IDs, signal delivery, and QNX process tests.
 ---
  src/common/system.rs    |  12 +-
- src/unix/qnx/process.rs | 575 +++++++++++++++++++++++++++++++++++++---
+ src/unix/qnx/process.rs | 608 ++++++++++++++++++++++++++++++++++++++--
+ src/unix/utils.rs       |   1 +
  tests/process.rs        |  19 +-
  tests/qnx_process.rs    |  84 ++++++
- 4 files changed, 647 insertions(+), 43 deletions(-)
+ 5 files changed, 682 insertions(+), 42 deletions(-)
  create mode 100644 tests/qnx_process.rs
 
 diff --git a/src/common/system.rs b/src/common/system.rs
@@ -50,10 +51,10 @@ index fb6ade0..a6fc928 100644
              ) => {
                  self.inner.tasks.as_ref()
 diff --git a/src/unix/qnx/process.rs b/src/unix/qnx/process.rs
-index e4fc1f0..56df0d0 100644
+index e4fc1f0..2b244cc 100644
 --- a/src/unix/qnx/process.rs
 +++ b/src/unix/qnx/process.rs
-@@ -1,38 +1,154 @@
+@@ -1,38 +1,155 @@
  // Take a look at the license at the top of the repository in the LICENSE file.
  
 -use crate::{DiskUsage, Gid, Pid, ProcessStatus, Signal, Uid};
@@ -71,6 +72,7 @@ index e4fc1f0..56df0d0 100644
 +use std::mem::MaybeUninit;
 +use std::os::fd::AsRawFd;
 +use std::os::unix::ffi::OsStringExt;
++use std::os::unix::process::ExitStatusExt;
 +use std::path::{Path, PathBuf};
  use std::process::ExitStatus;
 +use std::time::{SystemTime, UNIX_EPOCH};
@@ -218,7 +220,7 @@ index e4fc1f0..56df0d0 100644
      }
  
      pub(crate) fn pid(&self) -> Pid {
-@@ -44,23 +160,23 @@ impl ProcessInner {
+@@ -44,23 +161,23 @@ impl ProcessInner {
      }
  
      pub(crate) fn environ(&self) -> &[OsString] {
@@ -247,7 +249,7 @@ index e4fc1f0..56df0d0 100644
      }
  
      pub(crate) fn parent(&self) -> Option<Pid> {
-@@ -68,61 +184,92 @@ impl ProcessInner {
+@@ -68,61 +185,101 @@ impl ProcessInner {
      }
  
      pub(crate) fn status(&self) -> ProcessStatus {
@@ -306,7 +308,6 @@ index e4fc1f0..56df0d0 100644
      }
  
      pub(crate) fn wait(&self) -> Option<ExitStatus> {
--        None
 +        match try_read_process_info(self.pid) {
 +            Ok((_, info)) => {
 +                if info.start_time != self.start_time_raw {
@@ -324,7 +325,16 @@ index e4fc1f0..56df0d0 100644
 +            }
 +            Err(_) => return None,
 +        }
-+        crate::unix::utils::wait_process(self.pid)
++
++        let mut status = 0;
++        if unsafe { retry_eintr!(libc::waitpid(self.pid.0, &mut status, 0)) } == self.pid.0 {
++            return Some(ExitStatus::from_raw(status));
++        }
++
++        // Only child processes provide an exit status through waitpid. For any other process,
++        // wait until the observed process disappears but do not invent a successful exit status.
++        wait_for_process_exit(self.pid, self.start_time_raw);
+         None
      }
  
      pub(crate) fn session_id(&self) -> Option<Pid> {
@@ -355,7 +365,7 @@ index e4fc1f0..56df0d0 100644
      }
  
      pub(crate) fn open_files(&self) -> Option<usize> {
-@@ -139,7 +286,373 @@ impl ProcessInner {
+@@ -139,7 +296,398 @@ impl ProcessInner {
      }
  
      #[cfg(feature = "gpu")]
@@ -540,6 +550,31 @@ index e4fc1f0..56df0d0 100644
 +    } else {
 +        sysinfo_debug!("DCMD_PROC_INFO failed for process {pid}: {ret}");
 +        Err(ProcessInfoError::Devctl(ret))
++    }
++}
++
++fn wait_for_process_exit(pid: Pid, start_time_raw: u64) {
++    let duration = std::time::Duration::from_millis(10);
++    loop {
++        match try_read_process_info(pid) {
++            Ok((_, info)) if info.start_time == start_time_raw => std::thread::sleep(duration),
++            Ok(_) => return,
++            Err(ProcessInfoError::Open(error))
++                if error.kind() == io::ErrorKind::PermissionDenied =>
++            {
++                if !Path::new(&format!("/proc/{pid}")).exists() {
++                    return;
++                }
++                std::thread::sleep(duration);
++            }
++            Err(ProcessInfoError::Devctl(ret)) if ret == libc::EPERM || ret == libc::EACCES => {
++                if !Path::new(&format!("/proc/{pid}")).exists() {
++                    return;
++                }
++                std::thread::sleep(duration);
++            }
++            Err(_) => return,
++        }
 +    }
 +}
 +
@@ -730,6 +765,18 @@ index e4fc1f0..56df0d0 100644
 +        assert!(parse_cmdline(b"").is_empty());
      }
  }
+diff --git a/src/unix/utils.rs b/src/unix/utils.rs
+index 4f6ecde..28e86a4 100644
+--- a/src/unix/utils.rs
++++ b/src/unix/utils.rs
+@@ -42,6 +42,7 @@ pub(crate) fn cstr_to_rust_with_size(
+         all(target_os = "macos", feature = "apple-sandbox",)
+     ))
+ ))]
++#[allow(dead_code)]
+ pub(crate) fn wait_process(pid: crate::Pid) -> Option<std::process::ExitStatus> {
+     use std::os::unix::process::ExitStatusExt;
+ 
 diff --git a/tests/process.rs b/tests/process.rs
 index 4c82f58..8d333c8 100644
 --- a/tests/process.rs
