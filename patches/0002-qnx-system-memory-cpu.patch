@@ -1,6 +1,6 @@
-From f90535fe2381a9e27c2fc667fa3915f94f3c50be Mon Sep 17 00:00:00 2001
+From e178123b4adad74cc0f3c21a73de30cfe212d6a2 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
-Date: Sat, 5 Dec 2026 22:24:35 +0000
+Date: Sat, 5 Dec 2026 22:27:55 +0000
 Subject: [PATCH] qnx: add system memory and CPU backends
 
 ---
@@ -236,7 +236,7 @@ index 9ef70f6..a1f67ab 100644
      }
  }
 diff --git a/src/unix/qnx/system.rs b/src/unix/qnx/system.rs
-index 541025b..1c2a634 100644
+index 541025b..4e79eda 100644
 --- a/src/unix/qnx/system.rs
 +++ b/src/unix/qnx/system.rs
 @@ -6,8 +6,16 @@ use crate::{
@@ -620,7 +620,7 @@ index 541025b..1c2a634 100644
 +
 +fn uname_field(field: impl FnOnce(&libc::utsname) -> &[c_char]) -> Option<String> {
 +    unsafe {
-+        let mut raw = MaybeUninit::<libc::utsname>::uninit();
++        let mut raw = MaybeUninit::<libc::utsname>::zeroed();
 +        if libc::uname(raw.as_mut_ptr()) != 0 {
 +            return None;
 +        }
