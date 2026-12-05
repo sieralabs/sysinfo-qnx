@@ -7,7 +7,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 . "$ROOT/qnx/env.sh"
 mkdir -p "$ROOT/evidence"
 TARGET="$QNX_USER@$QNX_TARGET_IP"
-SSH=(ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" -o LogLevel=ERROR)
+SSH=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" -o LogLevel=ERROR)
 if [ -f "$QNX_SSH_KEY" ]; then
     SSH+=(-i "$QNX_SSH_KEY" -o IdentitiesOnly=yes)
 fi
