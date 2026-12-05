@@ -1,4 +1,4 @@
-From 401c49c0b00e22d0222391dd5b62c928a7275f28 Mon Sep 17 00:00:00 2001
+From e3dd2e9d0871225b3bee41623a698d8fe4951ee7 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:27:32 +0000
 Subject: [PATCH] qnx: add process backend
@@ -6,10 +6,10 @@ Subject: [PATCH] qnx: add process backend
 Implement process enumeration and refresh through /proc ctl devctl commands, executable and command-line readers, vmstat memory parsing, CPU deltas, process status mapping, process-local thread IDs, signal delivery, and QNX process tests.
 ---
  src/common/system.rs    |  12 +-
- src/unix/qnx/process.rs | 547 +++++++++++++++++++++++++++++++++++++---
+ src/unix/qnx/process.rs | 553 +++++++++++++++++++++++++++++++++++++---
  tests/process.rs        |  19 +-
  tests/qnx_process.rs    |  84 ++++++
- 4 files changed, 619 insertions(+), 43 deletions(-)
+ 4 files changed, 625 insertions(+), 43 deletions(-)
  create mode 100644 tests/qnx_process.rs
 
 diff --git a/src/common/system.rs b/src/common/system.rs
@@ -50,7 +50,7 @@ index fb6ade0..a6fc928 100644
              ) => {
                  self.inner.tasks.as_ref()
 diff --git a/src/unix/qnx/process.rs b/src/unix/qnx/process.rs
-index e4fc1f0..382dd9a 100644
+index e4fc1f0..05e403c 100644
 --- a/src/unix/qnx/process.rs
 +++ b/src/unix/qnx/process.rs
 @@ -1,38 +1,153 @@
@@ -246,7 +246,7 @@ index e4fc1f0..382dd9a 100644
      }
  
      pub(crate) fn parent(&self) -> Option<Pid> {
-@@ -68,61 +183,75 @@ impl ProcessInner {
+@@ -68,61 +183,80 @@ impl ProcessInner {
      }
  
      pub(crate) fn status(&self) -> ProcessStatus {
@@ -306,6 +306,11 @@ index e4fc1f0..382dd9a 100644
  
      pub(crate) fn wait(&self) -> Option<ExitStatus> {
 -        None
++        let (_, info) = read_process_info(self.pid)?;
++        if info.start_time != self.start_time_raw {
++            sysinfo_debug!("process {} was replaced before wait", self.pid);
++            return None;
++        }
 +        crate::unix::utils::wait_process(self.pid)
      }
  
@@ -337,7 +342,7 @@ index e4fc1f0..382dd9a 100644
      }
  
      pub(crate) fn open_files(&self) -> Option<usize> {
-@@ -139,7 +268,363 @@ impl ProcessInner {
+@@ -139,7 +273,364 @@ impl ProcessInner {
      }
  
      #[cfg(feature = "gpu")]
@@ -576,8 +581,9 @@ index e4fc1f0..382dd9a 100644
 +
 +fn read_exe(pid: Pid) -> Option<PathBuf> {
 +    let exefile = format!("/proc/{pid}/exefile");
-+    if let Ok(exe) = fs::read_link(&exefile) {
-+        return Some(exe);
++    let metadata = fs::symlink_metadata(&exefile).ok()?;
++    if metadata.file_type().is_symlink() {
++        return fs::read_link(exefile).ok();
 +    }
 +
 +    let bytes = fs::read(exefile).ok()?;
