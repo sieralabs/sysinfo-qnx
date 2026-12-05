@@ -1,4 +1,4 @@
-From e3dd2e9d0871225b3bee41623a698d8fe4951ee7 Mon Sep 17 00:00:00 2001
+From 787d5b7f36edcbc6afee6f7b2edc969e907f5de0 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:27:32 +0000
 Subject: [PATCH] qnx: add process backend
@@ -6,10 +6,10 @@ Subject: [PATCH] qnx: add process backend
 Implement process enumeration and refresh through /proc ctl devctl commands, executable and command-line readers, vmstat memory parsing, CPU deltas, process status mapping, process-local thread IDs, signal delivery, and QNX process tests.
 ---
  src/common/system.rs    |  12 +-
- src/unix/qnx/process.rs | 553 +++++++++++++++++++++++++++++++++++++---
+ src/unix/qnx/process.rs | 575 +++++++++++++++++++++++++++++++++++++---
  tests/process.rs        |  19 +-
  tests/qnx_process.rs    |  84 ++++++
- 4 files changed, 625 insertions(+), 43 deletions(-)
+ 4 files changed, 647 insertions(+), 43 deletions(-)
  create mode 100644 tests/qnx_process.rs
 
 diff --git a/src/common/system.rs b/src/common/system.rs
@@ -50,10 +50,10 @@ index fb6ade0..a6fc928 100644
              ) => {
                  self.inner.tasks.as_ref()
 diff --git a/src/unix/qnx/process.rs b/src/unix/qnx/process.rs
-index e4fc1f0..05e403c 100644
+index e4fc1f0..56df0d0 100644
 --- a/src/unix/qnx/process.rs
 +++ b/src/unix/qnx/process.rs
-@@ -1,38 +1,153 @@
+@@ -1,38 +1,154 @@
  // Take a look at the license at the top of the repository in the LICENSE file.
  
 -use crate::{DiskUsage, Gid, Pid, ProcessStatus, Signal, Uid};
@@ -67,6 +67,7 @@ index e4fc1f0..05e403c 100644
  use std::fmt;
 -use std::path::Path;
 +use std::fs::{self, File};
++use std::io;
 +use std::mem::MaybeUninit;
 +use std::os::fd::AsRawFd;
 +use std::os::unix::ffi::OsStringExt;
@@ -217,7 +218,7 @@ index e4fc1f0..05e403c 100644
      }
  
      pub(crate) fn pid(&self) -> Pid {
-@@ -44,23 +159,23 @@ impl ProcessInner {
+@@ -44,23 +160,23 @@ impl ProcessInner {
      }
  
      pub(crate) fn environ(&self) -> &[OsString] {
@@ -246,7 +247,7 @@ index e4fc1f0..05e403c 100644
      }
  
      pub(crate) fn parent(&self) -> Option<Pid> {
-@@ -68,61 +183,80 @@ impl ProcessInner {
+@@ -68,61 +184,92 @@ impl ProcessInner {
      }
  
      pub(crate) fn status(&self) -> ProcessStatus {
@@ -306,10 +307,22 @@ index e4fc1f0..05e403c 100644
  
      pub(crate) fn wait(&self) -> Option<ExitStatus> {
 -        None
-+        let (_, info) = read_process_info(self.pid)?;
-+        if info.start_time != self.start_time_raw {
-+            sysinfo_debug!("process {} was replaced before wait", self.pid);
-+            return None;
++        match try_read_process_info(self.pid) {
++            Ok((_, info)) => {
++                if info.start_time != self.start_time_raw {
++                    sysinfo_debug!("process {} was replaced before wait", self.pid);
++                    return None;
++                }
++            }
++            Err(ProcessInfoError::Open(error))
++                if error.kind() == io::ErrorKind::PermissionDenied =>
++            {
++                // A parent can reap its child even when QNX denies debugging access to ctl.
++            }
++            Err(ProcessInfoError::Devctl(ret)) if ret == libc::EPERM || ret == libc::EACCES => {
++                // A parent can reap its child even when QNX denies debugging access to ctl.
++            }
++            Err(_) => return None,
 +        }
 +        crate::unix::utils::wait_process(self.pid)
      }
@@ -342,7 +355,7 @@ index e4fc1f0..05e403c 100644
      }
  
      pub(crate) fn open_files(&self) -> Option<usize> {
-@@ -139,7 +273,364 @@ impl ProcessInner {
+@@ -139,7 +286,373 @@ impl ProcessInner {
      }
  
      #[cfg(feature = "gpu")]
@@ -501,8 +514,17 @@ index e4fc1f0..05e403c 100644
 +    }
 +}
 +
++enum ProcessInfoError {
++    Open(io::Error),
++    Devctl(i32),
++}
++
 +fn read_process_info(pid: Pid) -> Option<(File, ProcfsInfo)> {
-+    let ctl = File::open(format!("/proc/{pid}/ctl")).ok()?;
++    try_read_process_info(pid).ok()
++}
++
++fn try_read_process_info(pid: Pid) -> Result<(File, ProcfsInfo), ProcessInfoError> {
++    let ctl = File::open(format!("/proc/{pid}/ctl")).map_err(ProcessInfoError::Open)?;
 +    let mut info = MaybeUninit::<ProcfsInfo>::uninit();
 +    let ret = unsafe {
 +        ffi::devctl(
@@ -514,12 +536,12 @@ index e4fc1f0..05e403c 100644
 +        )
 +    };
 +    if ret == 0 {
-+        unsafe { Some((ctl, info.assume_init())) }
++        unsafe { Ok((ctl, info.assume_init())) }
 +    } else {
 +        sysinfo_debug!("DCMD_PROC_INFO failed for process {pid}: {ret}");
-         None
-     }
- }
++        Err(ProcessInfoError::Devctl(ret))
++    }
++}
 +
 +fn read_thread_status(ctl: &File, tid: i32) -> Option<ProcfsStatus> {
 +    let mut status = ProcfsStatus::new(tid);
@@ -589,7 +611,7 @@ index e4fc1f0..05e403c 100644
 +    let bytes = fs::read(exefile).ok()?;
 +    let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
 +    if end == 0 {
-+        None
+         None
 +    } else {
 +        Some(PathBuf::from(OsString::from_vec(bytes[..end].to_vec())))
 +    }
@@ -706,8 +728,8 @@ index e4fc1f0..05e403c 100644
 +    fn cmdline_handles_missing_final_nul_and_empty_input() {
 +        assert_eq!(parse_cmdline(b"sleep"), ["sleep"]);
 +        assert!(parse_cmdline(b"").is_empty());
-+    }
-+}
+     }
+ }
 diff --git a/tests/process.rs b/tests/process.rs
 index 4c82f58..8d333c8 100644
 --- a/tests/process.rs
