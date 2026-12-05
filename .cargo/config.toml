@@ -1,0 +1,8 @@
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[target.x86_64-pc-qnx]
+linker = "qcc"
+
+[target.aarch64-unknown-qnx]
+linker = "qcc"
