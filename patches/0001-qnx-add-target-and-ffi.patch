@@ -1,24 +1,27 @@
-From 8b430d12e5594e52a372ec20b121e849f2ba5141 Mon Sep 17 00:00:00 2001
+From 751c60f30ce22af264660b9e276fa06aac9f4988 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:16:16 +0000
 Subject: [PATCH] qnx: add target wiring, FFI, and backend shell
 
 ---
+ src/common/mod.rs                |   1 +
+ src/common/system.rs             |   2 +
+ src/lib.rs                       |   2 +-
  src/unix/mod.rs                  |  13 +-
  src/unix/qnx/component.rs        |  53 +++++
  src/unix/qnx/cpu.rs              |  25 ++
  src/unix/qnx/disk.rs             |  87 +++++++
- src/unix/qnx/ffi.rs              | 385 +++++++++++++++++++++++++++++++
- src/unix/qnx/mod.rs              |  92 ++++++++
+ src/unix/qnx/ffi.rs              | 391 +++++++++++++++++++++++++++++++
+ src/unix/qnx/mod.rs              |  93 ++++++++
  src/unix/qnx/motherboard.rs      |  31 +++
  src/unix/qnx/network.rs          |  49 ++++
  src/unix/qnx/process.rs          | 145 ++++++++++++
  src/unix/qnx/product.rs          |  35 +++
- src/unix/qnx/system.rs           | 243 +++++++++++++++++++
+ src/unix/qnx/system.rs           | 253 ++++++++++++++++++++
  src/unix/qnx/tests/qnx_layout.rs |  58 +++++
- src/unix/qnx/tests/qnx_live.rs   | 129 +++++++++++
+ src/unix/qnx/tests/qnx_live.rs   | 129 ++++++++++
  src/unix/qnx/utils.rs            |  45 ++++
- 14 files changed, 1388 insertions(+), 2 deletions(-)
+ 17 files changed, 1409 insertions(+), 3 deletions(-)
  create mode 100644 src/unix/qnx/component.rs
  create mode 100644 src/unix/qnx/cpu.rs
  create mode 100644 src/unix/qnx/disk.rs
@@ -33,8 +36,53 @@ Subject: [PATCH] qnx: add target wiring, FFI, and backend shell
  create mode 100644 src/unix/qnx/tests/qnx_live.rs
  create mode 100644 src/unix/qnx/utils.rs
 
+diff --git a/src/common/mod.rs b/src/common/mod.rs
+index 70bcfd92..e228ddda 100644
+--- a/src/common/mod.rs
++++ b/src/common/mod.rs
+@@ -130,6 +130,7 @@ cfg_select! {
+             target_os = "android",
+             target_os = "macos",
+             target_os = "ios",
++            target_os = "qnx",
+         )
+     ) => {
+         uid!(libc::uid_t, std::str::FromStr);
+diff --git a/src/common/system.rs b/src/common/system.rs
+index fb6ade02..7807ed83 100644
+--- a/src/common/system.rs
++++ b/src/common/system.rs
+@@ -2467,6 +2467,7 @@ cfg_select! {
+             target_os = "android",
+             target_os = "macos",
+             target_os = "ios",
++            target_os = "qnx",
+         )
+     ) => {
+         use libc::pid_t;
+@@ -2963,6 +2964,7 @@ pub fn get_current_pid() -> Result<Pid, Error> {
+             target_os = "android",
+             target_os = "macos",
+             target_os = "ios",
++            target_os = "qnx",
+         ) => {
+             fn inner() -> Result<Pid, Error> {
+                 unsafe { Ok(Pid(libc::getpid())) }
+diff --git a/src/lib.rs b/src/lib.rs
+index 6a95a8e4..39b9fd9b 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -48,7 +48,7 @@ cfg_select! {
+     any(
+         target_os = "macos", target_os = "ios",
+         target_os = "linux", target_os = "android",
+-        target_os = "freebsd", target_os = "netbsd") =>
++        target_os = "freebsd", target_os = "netbsd", target_os = "qnx") =>
+     {
+         mod unix;
+         #[allow(unused_imports)]
 diff --git a/src/unix/mod.rs b/src/unix/mod.rs
-index e289d74..a215e98 100644
+index e289d745..a215e980 100644
 --- a/src/unix/mod.rs
 +++ b/src/unix/mod.rs
 @@ -12,12 +12,19 @@ cfg_select! {
@@ -68,7 +116,7 @@ index e289d74..a215e98 100644
  mod users;
 diff --git a/src/unix/qnx/component.rs b/src/unix/qnx/component.rs
 new file mode 100644
-index 0000000..a290fd6
+index 00000000..a290fd6a
 --- /dev/null
 +++ b/src/unix/qnx/component.rs
 @@ -0,0 +1,53 @@
@@ -127,7 +175,7 @@ index 0000000..a290fd6
 +}
 diff --git a/src/unix/qnx/cpu.rs b/src/unix/qnx/cpu.rs
 new file mode 100644
-index 0000000..9ef70f6
+index 00000000..9ef70f6f
 --- /dev/null
 +++ b/src/unix/qnx/cpu.rs
 @@ -0,0 +1,25 @@
@@ -158,7 +206,7 @@ index 0000000..9ef70f6
 +}
 diff --git a/src/unix/qnx/disk.rs b/src/unix/qnx/disk.rs
 new file mode 100644
-index 0000000..8225006
+index 00000000..82250065
 --- /dev/null
 +++ b/src/unix/qnx/disk.rs
 @@ -0,0 +1,87 @@
@@ -251,10 +299,10 @@ index 0000000..8225006
 +}
 diff --git a/src/unix/qnx/ffi.rs b/src/unix/qnx/ffi.rs
 new file mode 100644
-index 0000000..2fce46c
+index 00000000..608672c6
 --- /dev/null
 +++ b/src/unix/qnx/ffi.rs
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,391 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +#![allow(non_camel_case_types, dead_code)]
@@ -483,7 +531,10 @@ index 0000000..2fce46c
 +    pub cpu: u32,
 +    pub speed: u32,
 +    pub flags: u32,
-+    pub spare: [u32; 4],
++    pub smp_hwcoreid: u32,
++    pub idle_history: u32,
++    pub spare1: u32,
++    pub spare2: u32,
 +    pub name: u16,
 +    pub ins_cache: u8,
 +    pub data_cache: u8,
@@ -499,6 +550,7 @@ index 0000000..2fce46c
 +pub(crate) struct CpuinfoOffsets;
 +impl CpuinfoOffsets {
 +    pub const SPEED: usize = probe::OFF_CPUINFO_SPEED;
++    pub const SMP_HWCOREID: usize = probe::OFF_CPUINFO_SMP_HWCOREID;
 +    pub const NAME: usize = probe::OFF_CPUINFO_NAME;
 +}
 +
@@ -616,6 +668,7 @@ index 0000000..2fce46c
 +    pub(crate) const OFF_ASINFO_END: usize = 8;
 +    pub(crate) const OFF_ASINFO_NAME: usize = 18;
 +    pub(crate) const OFF_CPUINFO_SPEED: usize = 4;
++    pub(crate) const OFF_CPUINFO_SMP_HWCOREID: usize = 12;
 +    pub(crate) const OFF_CPUINFO_NAME: usize = 28;
 +}
 +
@@ -638,14 +691,15 @@ index 0000000..2fce46c
 +    pub(crate) const OFF_ASINFO_END: usize = 8;
 +    pub(crate) const OFF_ASINFO_NAME: usize = 18;
 +    pub(crate) const OFF_CPUINFO_SPEED: usize = 4;
++    pub(crate) const OFF_CPUINFO_SMP_HWCOREID: usize = 12;
 +    pub(crate) const OFF_CPUINFO_NAME: usize = 28;
 +}
 diff --git a/src/unix/qnx/mod.rs b/src/unix/qnx/mod.rs
 new file mode 100644
-index 0000000..20217fd
+index 00000000..13b998ab
 --- /dev/null
 +++ b/src/unix/qnx/mod.rs
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,93 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +pub(crate) mod utils;
@@ -662,6 +716,7 @@ index 0000000..20217fd
 +        pub(crate) use self::motherboard::MotherboardInner;
 +        pub(crate) use self::process::ProcessInner;
 +        pub(crate) use self::product::ProductInner;
++        pub use self::system::{MINIMUM_CPU_UPDATE_INTERVAL, SUPPORTED_SIGNALS};
 +        pub(crate) use self::system::SystemInner;
 +    }
 +    _ => {}
@@ -740,7 +795,7 @@ index 0000000..20217fd
 +mod system;
 diff --git a/src/unix/qnx/motherboard.rs b/src/unix/qnx/motherboard.rs
 new file mode 100644
-index 0000000..50ff465
+index 00000000..50ff4655
 --- /dev/null
 +++ b/src/unix/qnx/motherboard.rs
 @@ -0,0 +1,31 @@
@@ -777,7 +832,7 @@ index 0000000..50ff465
 +}
 diff --git a/src/unix/qnx/network.rs b/src/unix/qnx/network.rs
 new file mode 100644
-index 0000000..f042087
+index 00000000..f042087b
 --- /dev/null
 +++ b/src/unix/qnx/network.rs
 @@ -0,0 +1,49 @@
@@ -832,7 +887,7 @@ index 0000000..f042087
 +}
 diff --git a/src/unix/qnx/process.rs b/src/unix/qnx/process.rs
 new file mode 100644
-index 0000000..e4fc1f0
+index 00000000..e4fc1f05
 --- /dev/null
 +++ b/src/unix/qnx/process.rs
 @@ -0,0 +1,145 @@
@@ -983,7 +1038,7 @@ index 0000000..e4fc1f0
 +}
 diff --git a/src/unix/qnx/product.rs b/src/unix/qnx/product.rs
 new file mode 100644
-index 0000000..6782d4a
+index 00000000..6782d4a9
 --- /dev/null
 +++ b/src/unix/qnx/product.rs
 @@ -0,0 +1,35 @@
@@ -1024,10 +1079,10 @@ index 0000000..6782d4a
 +}
 diff --git a/src/unix/qnx/system.rs b/src/unix/qnx/system.rs
 new file mode 100644
-index 0000000..541025b
+index 00000000..cf8b0386
 --- /dev/null
 +++ b/src/unix/qnx/system.rs
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,253 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +use crate::{
@@ -1073,9 +1128,9 @@ index 0000000..541025b
 +    _ => None,
 +}
 +
-+#[doc = include_str!("../../../../md_doc/supported_signals.md")]
++#[doc = include_str!("../../../md_doc/supported_signals.md")]
 +pub const SUPPORTED_SIGNALS: &[crate::Signal] = supported_signals();
-+#[doc = include_str!("../../../../md_doc/minimum_cpu_update_interval.md")]
++#[doc = include_str!("../../../md_doc/minimum_cpu_update_interval.md")]
 +pub const MINIMUM_CPU_UPDATE_INTERVAL: Duration = Duration::from_millis(200);
 +
 +// This is the Day 2 compiling backend shell. Lane B replaces the memory,
@@ -1163,9 +1218,12 @@ index 0000000..541025b
 +    }
 +
 +    pub(crate) fn uptime() -> Result<u64, Error> {
-+        let boot_time = Self::boot_time()?;
-+        Ok(unsafe { libc::time(std::ptr::null_mut()) } as u64)
-+            .map(|now| now.saturating_sub(boot_time))
++        let mut tp = std::mem::MaybeUninit::<libc::timespec>::uninit();
++        if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, tp.as_mut_ptr()) } != 0 {
++            return Err(Error::Other("clock_gettime(CLOCK_MONOTONIC) failed".into()));
++        }
++        let tp = unsafe { tp.assume_init() };
++        u64::try_from(tp.tv_sec).map_err(|_| Error::Other("negative QNX uptime".into()))
 +    }
 +
 +    pub(crate) fn boot_time() -> Result<u64, Error> {
@@ -1230,19 +1288,26 @@ index 0000000..541025b
 +
 +    pub(crate) fn physical_core_count() -> Result<usize, Error> {
 +        unsafe {
-+            if let Some(sp) = super::ffi::syspage() {
-+                let count = usize::from(sp.as_ref().num_cpu);
-+                if count != 0 {
-+                    return Ok(count);
++            if let Some(sp) = super::ffi::syspage()
++                && let Some(cpuinfo) = super::ffi::cpuinfo_array(sp)
++            {
++                let mut core_ids = std::collections::HashSet::new();
++                for index in 0..cpuinfo.len() {
++                    if let Some(entry) = cpuinfo.entry(index) {
++                        core_ids.insert(super::ffi::read_u32_at(
++                            entry,
++                            super::ffi::CpuinfoOffsets::SMP_HWCOREID,
++                        ));
++                    }
++                }
++                if !core_ids.is_empty() {
++                    return Ok(core_ids.len());
 +                }
 +            }
 +        }
-+        let count = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
-+        if count > 0 {
-+            Ok(count as usize)
-+        } else {
-+            Err(Error::Other("failed to retrieve CPU count".into()))
-+        }
++        Err(Error::Other(
++            "QNX cpuinfo hardware core IDs are unavailable".into(),
++        ))
 +    }
 +
 +    pub(crate) fn open_files_limit() -> Result<usize, Error> {
@@ -1273,7 +1338,7 @@ index 0000000..541025b
 +}
 diff --git a/src/unix/qnx/tests/qnx_layout.rs b/src/unix/qnx/tests/qnx_layout.rs
 new file mode 100644
-index 0000000..c479187
+index 00000000..c4791872
 --- /dev/null
 +++ b/src/unix/qnx/tests/qnx_layout.rs
 @@ -0,0 +1,58 @@
@@ -1337,7 +1402,7 @@ index 0000000..c479187
 +}
 diff --git a/src/unix/qnx/tests/qnx_live.rs b/src/unix/qnx/tests/qnx_live.rs
 new file mode 100644
-index 0000000..0d104e9
+index 00000000..0d104e97
 --- /dev/null
 +++ b/src/unix/qnx/tests/qnx_live.rs
 @@ -0,0 +1,129 @@
@@ -1472,7 +1537,7 @@ index 0000000..0d104e9
 +}
 diff --git a/src/unix/qnx/utils.rs b/src/unix/qnx/utils.rs
 new file mode 100644
-index 0000000..502d532
+index 00000000..502d5328
 --- /dev/null
 +++ b/src/unix/qnx/utils.rs
 @@ -0,0 +1,45 @@

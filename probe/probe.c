@@ -9,9 +9,10 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 
-#define PRINT_HEX(name, value) printf("%s=0x%lx\n", name, (unsigned long)(value))
+#define PRINT_HEX(name, value) printf("%s=0x%lx\n", name, (unsigned long)(uint32_t)(value))
 #define PRINT_SIZE(name, type) printf("%s=%lu\n", name, (unsigned long)sizeof(type))
 #define PRINT_OFF(name, type, field) printf("%s=%lu\n", name, (unsigned long)offsetof(type, field))
 
@@ -64,6 +65,7 @@ int main(void) {
     PRINT_OFF(OFF_ASINFO_END, struct asinfo_entry, end);
     PRINT_OFF(OFF_ASINFO_NAME, struct asinfo_entry, name);
     PRINT_OFF(OFF_CPUINFO_SPEED, struct cpuinfo_entry, speed);
+    PRINT_OFF(OFF_CPUINFO_SMP_HWCOREID, struct cpuinfo_entry, smp_hwcoreid);
     PRINT_OFF(OFF_CPUINFO_NAME, struct cpuinfo_entry, name);
 
     PRINT_HEX(STATE_RUNNING, STATE_RUNNING);

@@ -9,8 +9,9 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stddef.h>
+#include <stdint.h>
 
-#define CONST_HEX(name, value) const unsigned long v_##name = (unsigned long)(value)
+#define CONST_HEX(name, value) const unsigned long v_##name = (unsigned long)(uint32_t)(value)
 #define CONST_SIZE(name, type) const unsigned long v_##name = (unsigned long)sizeof(type)
 #define CONST_OFF(name, type, field) const unsigned long v_##name = (unsigned long)offsetof(type, field)
 
@@ -57,6 +58,7 @@ CONST_OFF(OFF_ASINFO_START, struct asinfo_entry, start);
 CONST_OFF(OFF_ASINFO_END, struct asinfo_entry, end);
 CONST_OFF(OFF_ASINFO_NAME, struct asinfo_entry, name);
 CONST_OFF(OFF_CPUINFO_SPEED, struct cpuinfo_entry, speed);
+CONST_OFF(OFF_CPUINFO_SMP_HWCOREID, struct cpuinfo_entry, smp_hwcoreid);
 CONST_OFF(OFF_CPUINFO_NAME, struct cpuinfo_entry, name);
 CONST_HEX(STATE_RUNNING, STATE_RUNNING);
 CONST_HEX(STATE_READY, STATE_READY);
