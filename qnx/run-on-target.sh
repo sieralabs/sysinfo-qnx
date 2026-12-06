@@ -11,11 +11,13 @@ REMOTE_DIR="/data/tmp/sysinfo-runner-$TOKEN"
 REMOTE="$REMOTE_DIR/$NAME"
 
 cleanup() {
-    ssh -q "${QNX_SSH_TARGET}" "rm -rf '$REMOTE_DIR'" >/dev/null 2>&1 || true
+    if ! ssh -q "${QNX_SSH_TARGET}" "rm -rf '$REMOTE_DIR'" >/dev/null 2>&1; then
+        echo "warning: failed to remove remote staging directory $REMOTE_DIR" >&2
+    fi
 }
-trap cleanup EXIT
 
 ssh -q "${QNX_SSH_TARGET}" "mkdir -m 700 '$REMOTE_DIR'"
+trap cleanup EXIT
 scp -q "$BIN" "${QNX_SSH_TARGET}:$REMOTE"
 if [ "$#" -gt 0 ]; then
     printf -v ARGS ' %q' "$@"

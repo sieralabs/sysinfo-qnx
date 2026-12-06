@@ -150,6 +150,8 @@ The script uses Cargo's QNX runner to copy test binaries to the target, run them
 
 ## 9. Build and run `qtop`
 
+Use an exclusive, disposable QEMU guest for this demo. The documented `/data/tmp` paths are fixed for readability and are not a multi-operator deployment mechanism.
+
 From the repository root:
 
 ```sh
