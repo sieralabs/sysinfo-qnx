@@ -6,8 +6,7 @@ ACTION="${1:-}"
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck disable=SC1090
 . "$SCRIPT_DIR/env.sh"
-mkdir -p "$(dirname -- "$QNX_VM_DIR")" 2>/dev/null || true
-QNX_VM_DIR=$(mkdir -p "$QNX_VM_DIR" 2>/dev/null && cd "$QNX_VM_DIR" && pwd -P)
+QNX_VM_DIR=$(realpath -m "$QNX_VM_DIR")
 
 ARCH="${QNX_TARGET_ARCH:-x86_64}"
 SSH_KEY="${SSH_KEY:-${QNX_SSH_KEY:-$HOME/.ssh/id_ed25519}}"
