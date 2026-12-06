@@ -71,13 +71,21 @@ Set the target variable if it differs from the default:
 
 ```sh
 export QNX_SSH_TARGET=root@127.0.0.1
-# If SSH is forwarded to a nonstandard port, configure ~/.ssh/config as shown
-# and use the alias instead:
-# Host qnx-qemu
-#   HostName 127.0.0.1
-#   Port 2222
-#   User root
-# export QNX_SSH_TARGET=qnx-qemu
+```
+
+If SSH is forwarded to a nonstandard port, configure `~/.ssh/config` instead:
+
+```sshconfig
+Host qnx-qemu
+  HostName 127.0.0.1
+  Port 2222
+  User root
+```
+
+Then use that alias rather than the direct target above:
+
+```sh
+export QNX_SSH_TARGET=qnx-qemu
 ```
 
 Verify connectivity:
