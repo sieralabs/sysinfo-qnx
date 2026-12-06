@@ -30,5 +30,6 @@ OUT="$ROOT/evidence/truth-checks.txt"
     "${SSH[@]}" ifconfig || true
     echo
     echo '# qtop --once'
-    "${SSH[@]}" "$QNX_REMOTE_DIR/qtop" --once
+    printf -v QTOP_REMOTE '%q' "$QNX_REMOTE_DIR/qtop"
+    "${SSH[@]}" "$QTOP_REMOTE --once"
 } | tee "$OUT"
