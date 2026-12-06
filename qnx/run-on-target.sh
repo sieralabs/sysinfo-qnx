@@ -60,7 +60,8 @@ if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p $QNX_REMOTE_DIR_Q && mkdir -m 700 
     fi
 fi
 trap 'rm -rf "$TMPDIR"; cleanup' EXIT
-scp "${SSH_OPTS[@]}" "$TMPDIR/$NAME" "$TARGET:$REMOTE_Q"
+# Keep scp in shell-compatible mode: SFTP mode treats remote shell quotes literally.
+scp -O "${SSH_OPTS[@]}" "$TMPDIR/$NAME" "$TARGET:$REMOTE_Q"
 if [ "$#" -gt 0 ]; then
     printf -v ARGS ' %q' "$@"
 else
