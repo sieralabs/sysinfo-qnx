@@ -10,6 +10,11 @@ TOKEN=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
 REMOTE_DIR="/data/tmp/sysinfo-runner-$TOKEN"
 REMOTE="$REMOTE_DIR/$NAME"
 
+cleanup() {
+    ssh -q "${QNX_SSH_TARGET}" "rm -rf '$REMOTE_DIR'" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
 ssh -q "${QNX_SSH_TARGET}" "mkdir -m 700 '$REMOTE_DIR'"
 scp -q "$BIN" "${QNX_SSH_TARGET}:$REMOTE"
 if [ "$#" -gt 0 ]; then
@@ -21,5 +26,4 @@ set +e
 ssh -q "${QNX_SSH_TARGET}" "chmod 700 '$REMOTE' && '$REMOTE'$ARGS"
 RC=$?
 set -e
-ssh -q "${QNX_SSH_TARGET}" "rm -rf '$REMOTE_DIR'" >/dev/null 2>&1 || true
 exit "$RC"
