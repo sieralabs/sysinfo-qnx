@@ -19,7 +19,7 @@ SSH_OPTS=(-q -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile
 if [ -f "$QNX_SSH_KEY" ]; then
     SSH_OPTS+=(-i "$QNX_SSH_KEY" -o IdentitiesOnly=yes)
 fi
-TARGET="$QNX_USER@$QNX_TARGET_IP"
+TARGET="${QNX_SSH_TARGET:-$QNX_USER@$QNX_TARGET_IP}"
 TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 OWNER=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 REMOTE_DIR="$QNX_REMOTE_DIR/sysinfo-runner-$TOKEN"
