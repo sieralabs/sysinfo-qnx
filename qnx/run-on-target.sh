@@ -59,14 +59,6 @@ else
     cp "$BIN" "$TMPDIR/$NAME"
 fi
 
-SCP_OPTS=()
-PROBE_DIR=$(mktemp -d "$TMPDIR/scp-probe.XXXXXX")
-printf probe > "$PROBE_DIR/input"
-if scp -O "$PROBE_DIR/input" "$PROBE_DIR/output" >/dev/null 2>&1; then
-    SCP_OPTS=(-O)
-fi
-rm -rf "$PROBE_DIR"
-
 if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p $QNX_REMOTE_DIR_Q && mkdir -m 700 $REMOTE_DIR_Q && printf %s '$OWNER' > $OWNER_FILE_Q"; then
     if ssh "${SSH_OPTS[@]}" "$TARGET" "test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER" >/dev/null 2>&1; then
         echo "warning: staging creation reply was lost, but ownership was verified" >&2
@@ -76,8 +68,7 @@ if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p $QNX_REMOTE_DIR_Q && mkdir -m 700 
     fi
 fi
 trap 'rm -rf "$TMPDIR"; cleanup' EXIT
-# Keep scp in shell-compatible mode when supported: SFTP mode treats remote shell quotes literally.
-scp "${SCP_OPTS[@]}" "${SSH_OPTS[@]}" "$TMPDIR/$NAME" "$TARGET:$REMOTE_Q"
+ssh "${SSH_OPTS[@]}" "$TARGET" "cat > $REMOTE_Q" < "$TMPDIR/$NAME"
 if [ "$#" -gt 0 ]; then
     printf -v ARGS ' %q' "$@"
 else
