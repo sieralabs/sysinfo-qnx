@@ -7,3 +7,15 @@ runner = "qnx/run-on-target.sh"
 
 [target.aarch64-unknown-qnx]
 linker = "qcc"
+
+[env]
+CC_x86_64_pc_qnx = "qcc"
+CFLAGS_x86_64_pc_qnx = "-Vgcc_ntox86_64"
+CXX_x86_64_pc_qnx = "q++"
+CXXFLAGS_x86_64_pc_qnx = "-Vgcc_ntox86_64_cxx"
+AR_x86_64_pc_qnx = "ntox86_64-ar"
+CC_aarch64_unknown_qnx = "qcc"
+CFLAGS_aarch64_unknown_qnx = "-Vgcc_ntoaarch64le"
+CXX_aarch64_unknown_qnx = "q++"
+CXXFLAGS_aarch64_unknown_qnx = "-Vgcc_ntoaarch64le_cxx"
+AR_aarch64_unknown_qnx = "ntoaarch64-ar"
