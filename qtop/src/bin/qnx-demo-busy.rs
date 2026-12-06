@@ -4,11 +4,22 @@ use std::hint::spin_loop;
 use std::time::{Duration, Instant};
 
 fn main() {
+    let runtime_limit = match std::env::args().nth(1) {
+        Some(value) => match value.parse::<u64>() {
+            Ok(seconds) => Duration::from_secs(seconds),
+            Err(_) => {
+                eprintln!("usage: qnx-demo-busy [seconds]");
+                std::process::exit(2);
+            }
+        },
+        None => Duration::from_secs(600),
+    };
     if !set_fifo_priority() {
         eprintln!("qnx-demo-busy: failed to enable SCHED_FIFO priority 20");
         std::process::exit(1);
     }
-    loop {
+    let run_started = Instant::now();
+    while run_started.elapsed() < runtime_limit {
         let started = Instant::now();
         while started.elapsed() < Duration::from_millis(9) {
             spin_loop();

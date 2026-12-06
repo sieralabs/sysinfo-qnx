@@ -180,13 +180,7 @@ The display contains these panes at once:
 
 ## 10. Make the scheduler demo visible
 
-Start a CPU consumer on the target. If `qnx/post_start.custom` installed the demo helper, start it there; otherwise a simple shell loop is enough for a CPU spike:
-
-```sh
-ssh "$QNX_SSH_TARGET" 'on -p 20 sh -c "while :; do :; done" >/dev/null 2>&1 &'
-```
-
-For the scheduling-policy part of the demo, use the SCHED_FIFO busy-loop helper built by the project rather than a shell loop:
+Start the SCHED_FIFO busy-loop helper built by the project. It stops automatically after ten minutes by default; pass a different number of seconds when a shorter or longer bounded run is needed:
 
 ```sh
 ssh "$QNX_SSH_TARGET" '/data/tmp/qnx-demo-busy >/dev/null 2>&1 &'
@@ -202,8 +196,11 @@ Then watch:
 Stop the demo process after recording:
 
 ```sh
-ssh "$QNX_SSH_TARGET" 'slay qnx-demo-busy || true'
+ssh "$QNX_SSH_TARGET" 'slay qnx-demo-busy'
 ```
+
+If `slay` reports that the process is absent, the helper has already reached its runtime limit and exited.
+
 
 ## 11. Truth-check the values
 
