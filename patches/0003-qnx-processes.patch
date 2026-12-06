@@ -7,10 +7,9 @@ Implement process enumeration and refresh through /proc ctl devctl commands, exe
 ---
  src/common/system.rs    |  12 +-
  src/unix/qnx/process.rs | 622 ++++++++++++++++++++++++++++++++++++++--
- src/unix/utils.rs       |   1 +
  tests/process.rs        |  19 +-
  tests/qnx_process.rs    | 175 +++++++++++
- 5 files changed, 787 insertions(+), 42 deletions(-)
+ 4 files changed, 786 insertions(+), 42 deletions(-)
  create mode 100644 tests/qnx_process.rs
 
 diff --git a/src/common/system.rs b/src/common/system.rs
@@ -779,18 +778,6 @@ index e4fc1f0..c362b14 100644
 +        assert!(parse_cmdline(b"").is_empty());
      }
  }
-diff --git a/src/unix/utils.rs b/src/unix/utils.rs
-index 4f6ecde..28e86a4 100644
---- a/src/unix/utils.rs
-+++ b/src/unix/utils.rs
-@@ -42,6 +42,7 @@ pub(crate) fn cstr_to_rust_with_size(
-         all(target_os = "macos", feature = "apple-sandbox",)
-     ))
- ))]
-+#[allow(dead_code)]
- pub(crate) fn wait_process(pid: crate::Pid) -> Option<std::process::ExitStatus> {
-     use std::os::unix::process::ExitStatusExt;
- 
 diff --git a/tests/process.rs b/tests/process.rs
 index 4c82f58..8d333c8 100644
 --- a/tests/process.rs
