@@ -11,12 +11,13 @@ PATCHES="$ROOT/patches"
 STAGE="$ROOT/patches.new.$$"
 BACKUP="$ROOT/patches.old.$$"
 rm -rf "$STAGE" "$BACKUP"
-mkdir -p "$PATCHES" "$STAGE"
+mkdir -p "$PATCHES" "$STAGE" "$BACKUP"
 cleanup() {
     rm -rf "$STAGE"
-    if [ -d "$BACKUP" ] && [ ! -d "$PATCHES" ]; then
-        mv "$BACKUP" "$PATCHES"
+    if [ -d "$BACKUP" ] && compgen -G "$BACKUP/*.patch" >/dev/null; then
+        mv "$BACKUP"/*.patch "$PATCHES/" 2>/dev/null || true
     fi
+    rm -rf "$BACKUP"
 }
 trap cleanup EXIT
 /usr/bin/git format-patch --output-directory "$STAGE" "$BASE..HEAD"
@@ -26,11 +27,19 @@ if ((${#generated[@]} == 0)); then
     echo "no commits found above $BASE; keeping existing patches" >&2
     exit 1
 fi
-mv "$PATCHES" "$BACKUP"
-if ! mv "$STAGE" "$PATCHES"; then
-    mv "$BACKUP" "$PATCHES"
-    echo "failed to install refreshed patches; restored previous series" >&2
-    exit 1
+existing=("$PATCHES"/*.patch)
+if ((${#existing[@]})); then
+    mv "${existing[@]}" "$BACKUP/"
 fi
+installed=()
+for patch in "${generated[@]}"; do
+    target="$PATCHES/$(basename "$patch")"
+    if ! mv "$patch" "$target"; then
+        rm -f "${installed[@]}"
+        echo "failed to install refreshed patches; restored previous series" >&2
+        exit 1
+    fi
+    installed+=("$target")
+done
 rm -rf "$BACKUP"
 printf 'wrote %s patch file(s)\n' "${#generated[@]}"
