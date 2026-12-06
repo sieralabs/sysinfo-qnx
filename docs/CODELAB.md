@@ -186,7 +186,7 @@ The display contains these panes at once:
 Start the SCHED_FIFO busy-loop helper built by the project. It stops automatically after ten minutes by default; pass a different number of seconds when a shorter or longer bounded run is needed:
 
 ```sh
-ssh "$QNX_SSH_TARGET" '/data/tmp/qtop-demo/qnx-demo-busy >/dev/null 2>&1 &'
+ssh "$QNX_SSH_TARGET" '/data/tmp/qtop-demo/qnx-demo-busy >/dev/null 2>&1 </dev/null & echo $! > /data/tmp/qtop-demo/qnx-demo-busy.pid'
 ```
 
 Then watch:
@@ -199,10 +199,10 @@ Then watch:
 Stop the demo process after recording:
 
 ```sh
-ssh "$QNX_SSH_TARGET" 'slay qnx-demo-busy'
+ssh "$QNX_SSH_TARGET" 'if test -f /data/tmp/qtop-demo/qnx-demo-busy.pid; then pid=$(cat /data/tmp/qtop-demo/qnx-demo-busy.pid); if kill -0 "$pid" 2>/dev/null; then kill "$pid"; fi; rm -f /data/tmp/qtop-demo/qnx-demo-busy.pid; fi'
 ```
 
-If `slay` reports that the process is absent, the helper has already reached its runtime limit and exited.
+This stops the process ID recorded for the codelab instance rather than every process with the same name. If no process is running, the helper has already reached its runtime limit and exited.
 
 
 ## 11. Truth-check the values
