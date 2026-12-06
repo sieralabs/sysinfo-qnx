@@ -1,4 +1,4 @@
-From 751c60f30ce22af264660b9e276fa06aac9f4988 Mon Sep 17 00:00:00 2001
+From f0fbd52b555e5af71b3ebced232b8950a414a8b7 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:16:16 +0000
 Subject: [PATCH] qnx: add target wiring, FFI, and backend shell
@@ -7,6 +7,7 @@ Subject: [PATCH] qnx: add target wiring, FFI, and backend shell
  src/common/mod.rs                |   1 +
  src/common/system.rs             |   2 +
  src/lib.rs                       |   2 +-
+ src/macros.rs                    |   2 +
  src/unix/mod.rs                  |  13 +-
  src/unix/qnx/component.rs        |  53 +++++
  src/unix/qnx/cpu.rs              |  25 ++
@@ -20,8 +21,9 @@ Subject: [PATCH] qnx: add target wiring, FFI, and backend shell
  src/unix/qnx/system.rs           | 253 ++++++++++++++++++++
  src/unix/qnx/tests/qnx_layout.rs |  58 +++++
  src/unix/qnx/tests/qnx_live.rs   | 129 ++++++++++
- src/unix/qnx/utils.rs            |  45 ++++
- 17 files changed, 1409 insertions(+), 3 deletions(-)
+ src/unix/qnx/utils.rs            |  50 ++++
+ src/unix/utils.rs                |   1 +
+ 19 files changed, 1417 insertions(+), 3 deletions(-)
  create mode 100644 src/unix/qnx/component.rs
  create mode 100644 src/unix/qnx/cpu.rs
  create mode 100644 src/unix/qnx/disk.rs
@@ -81,6 +83,26 @@ index 6a95a8e4..39b9fd9b 100644
      {
          mod unix;
          #[allow(unused_imports)]
+diff --git a/src/macros.rs b/src/macros.rs
+index d423e63c..f4b2e353 100644
+--- a/src/macros.rs
++++ b/src/macros.rs
+@@ -27,6 +27,7 @@ macro_rules! declare_signals {
+         }
+ 
+         #[inline]
++        #[cfg_attr(target_os = "qnx", allow(dead_code))]
+         pub(crate) fn convert_signal(s: Signal) -> Option<$kind> {
+             match s {
+                 $(Signal::$signal => Some($map),)*
+@@ -43,6 +44,7 @@ macro_rules! declare_signals {
+         }
+ 
+         #[inline]
++        #[cfg_attr(target_os = "qnx", allow(dead_code))]
+         pub(crate) fn convert_signal(s: Signal) -> Option<$kind> {
+             match s {
+                 $(Signal::$signal => Some($map),)*
 diff --git a/src/unix/mod.rs b/src/unix/mod.rs
 index e289d745..a215e980 100644
 --- a/src/unix/mod.rs
@@ -1537,10 +1559,10 @@ index 00000000..0d104e97
 +}
 diff --git a/src/unix/qnx/utils.rs b/src/unix/qnx/utils.rs
 new file mode 100644
-index 00000000..502d5328
+index 00000000..4ce936a9
 --- /dev/null
 +++ b/src/unix/qnx/utils.rs
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,50 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +use std::ffi::{CStr, OsString};
@@ -1549,6 +1571,7 @@ index 00000000..502d5328
 +use std::os::unix::ffi::OsStringExt;
 +use std::os::unix::io::AsRawFd;
 +
++#[allow(dead_code)]
 +pub(crate) fn read_to_string_nul(path: &str) -> io::Result<Vec<OsString>> {
 +    let mut data = Vec::new();
 +    File::open(path)?.read_to_end(&mut data)?;
@@ -1559,14 +1582,17 @@ index 00000000..502d5328
 +        .collect())
 +}
 +
++#[allow(dead_code)]
 +pub(crate) fn open_ctl(pid: libc::pid_t) -> io::Result<File> {
 +    File::open(format!("/proc/{pid}/ctl"))
 +}
 +
++#[allow(dead_code)]
 +pub(crate) fn proc_ctl_fd(file: &File) -> libc::c_int {
 +    file.as_raw_fd()
 +}
 +
++#[allow(dead_code)]
 +pub(crate) fn ns_to_secs(ns: u64) -> u64 {
 +    ns / 1_000_000_000
 +}
@@ -1577,6 +1603,7 @@ index 00000000..502d5328
 +    OsString::from_vec(bytes)
 +}
 +
++#[allow(dead_code)]
 +pub(crate) unsafe fn cstr_at(ptr: *const libc::c_char) -> Option<String> {
 +    if ptr.is_null() {
 +        return None;
@@ -1586,6 +1613,18 @@ index 00000000..502d5328
 +        .ok()
 +        .map(str::to_owned)
 +}
+diff --git a/src/unix/utils.rs b/src/unix/utils.rs
+index 4f6ecde2..56c5c043 100644
+--- a/src/unix/utils.rs
++++ b/src/unix/utils.rs
+@@ -42,6 +42,7 @@ pub(crate) fn cstr_to_rust_with_size(
+         all(target_os = "macos", feature = "apple-sandbox",)
+     ))
+ ))]
++#[cfg_attr(target_os = "qnx", allow(dead_code))]
+ pub(crate) fn wait_process(pid: crate::Pid) -> Option<std::process::ExitStatus> {
+     use std::os::unix::process::ExitStatusExt;
+ 
 -- 
 2.56.1
 

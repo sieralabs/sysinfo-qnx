@@ -1,16 +1,16 @@
-From 8676fad73ccaf3784c049224913bf9ebe3402388 Mon Sep 17 00:00:00 2001
+From c2bb0a4bf9e413110d50c7db52683777ad3ca088 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:16:54 +0000
 Subject: [PATCH] qnx: add disks and networks backends
 
 ---
- src/unix/network_helper.rs |  14 +-
- src/unix/qnx/disk.rs       | 289 ++++++++++++++++++++++++++++++++++---
- src/unix/qnx/network.rs    | 272 +++++++++++++++++++++++++++++++---
- 3 files changed, 533 insertions(+), 42 deletions(-)
+ src/unix/network_helper.rs |  16 +-
+ src/unix/qnx/disk.rs       | 303 ++++++++++++++++++++++++++++++++++---
+ src/unix/qnx/network.rs    | 274 ++++++++++++++++++++++++++++++---
+ 3 files changed, 550 insertions(+), 43 deletions(-)
 
 diff --git a/src/unix/network_helper.rs b/src/unix/network_helper.rs
-index c36fd587..9c1fdda1 100644
+index c36fd587..e855e717 100644
 --- a/src/unix/network_helper.rs
 +++ b/src/unix/network_helper.rs
 @@ -95,6 +95,14 @@ impl InterfaceAddressHelper {
@@ -38,6 +38,15 @@ index c36fd587..9c1fdda1 100644
  ))]
  impl From<&libc::sockaddr_dl> for MacAddr {
      fn from(value: &libc::sockaddr_dl) -> Self {
+@@ -136,7 +145,7 @@ impl From<&libc::sockaddr_dl> for MacAddr {
+         // interface name length, NO trailing 0
+         let sdl_nlen = value.sdl_nlen as usize;
+         // make sure that it is never out of bound
+-        if sdl_nlen + 5 < 12 {
++        if sdl_nlen + 5 < sdl_data.len() {
+             MacAddr([
+                 sdl_data[sdl_nlen] as u8,
+                 sdl_data[sdl_nlen + 1] as u8,
 @@ -155,7 +164,8 @@ impl From<&libc::sockaddr_dl> for MacAddr {
      target_os = "macos",
      target_os = "freebsd",
@@ -49,7 +58,7 @@ index c36fd587..9c1fdda1 100644
  unsafe fn parse_interface_address(ifap: &libc::ifaddrs) -> Option<MacAddr> {
      let sock_addr = ifap.ifa_addr;
 diff --git a/src/unix/qnx/disk.rs b/src/unix/qnx/disk.rs
-index 82250065..69ae7335 100644
+index 82250065..662921a6 100644
 --- a/src/unix/qnx/disk.rs
 +++ b/src/unix/qnx/disk.rs
 @@ -1,51 +1,76 @@
@@ -227,7 +236,7 @@ index 82250065..69ae7335 100644
      }
  
      pub(crate) fn list(&self) -> &[Disk] {
-@@ -85,3 +164,177 @@ impl crate::unix::DisksInner {
+@@ -85,3 +164,191 @@ impl crate::unix::DisksInner {
          &mut self.disks
      }
  }
@@ -329,9 +338,6 @@ index 82250065..69ae7335 100644
 +}
 +
 +fn scan_proc_mount(dir: &Path, mount: PathBuf, out: &mut Vec<MountEntry>, depth: usize) {
-+    if depth > 8 {
-+        return;
-+    }
 +    let Ok(entries) = std::fs::read_dir(dir) else {
 +        return;
 +    };
@@ -350,12 +356,17 @@ index 82250065..69ae7335 100644
 +            registrations.push(String::from_utf8_lossy(&bytes).into_owned());
 +        }
 +    }
-+    if !owner_pids.is_empty() && mount != Path::new("/") && mount != Path::new("/proc") {
-+        out.push(MountEntry {
++    if !owner_pids.is_empty() && mount != Path::new("/proc") {
++        let entry = MountEntry {
 +            path: mount.clone(),
 +            owner_pids,
 +            registration: registrations.first().cloned(),
-+        });
++        };
++        if mount == Path::new("/") {
++            out[0] = entry;
++        } else {
++            out.push(entry);
++        }
 +    }
 +
 +    for entry in entries {
@@ -397,16 +408,28 @@ index 82250065..69ae7335 100644
 +}
 +
 +fn process_is_network_filesystem(pid: i32) -> bool {
-+    let path = format!("/proc/{pid}/cmdline");
-+    let Ok(cmdline) = std::fs::read(path) else {
-+        return false;
-+    };
-+    let command = cmdline.split(|byte| *byte == 0).next().unwrap_or_default();
-+    let command = String::from_utf8_lossy(command).to_ascii_lowercase();
-+    command.contains("fs-nfs") || command.contains("fs-cifs") || command.contains("smb")
++    let mut saw_identity = false;
++    let mut commands = Vec::new();
++    if let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exefile")) {
++        saw_identity = true;
++        commands.push(exe.to_string_lossy().to_ascii_lowercase());
++    }
++    if let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) {
++        saw_identity = true;
++        let command = cmdline.split(|byte| *byte == 0).next().unwrap_or_default();
++        commands.push(String::from_utf8_lossy(command).to_ascii_lowercase());
++    }
++    if !saw_identity {
++        // A mount whose owner cannot be identified may be a network filesystem.
++        // Excluding it is safer than touching a possibly unreachable server.
++        return true;
++    }
++    commands.iter().any(|command| {
++        command.contains("fs-nfs") || command.contains("fs-cifs") || command.contains("smb")
++    })
 +}
 diff --git a/src/unix/qnx/network.rs b/src/unix/qnx/network.rs
-index f042087b..6f31ee2c 100644
+index f042087b..7f1aa4b6 100644
 --- a/src/unix/qnx/network.rs
 +++ b/src/unix/qnx/network.rs
 @@ -1,9 +1,14 @@
@@ -426,14 +449,15 @@ index f042087b..6f31ee2c 100644
  
  pub(crate) struct NetworksInner {
      pub(crate) interfaces: HashMap<OsString, NetworkData>,
-@@ -20,30 +25,253 @@ impl NetworksInner {
+@@ -20,30 +25,255 @@ impl NetworksInner {
          &self.interfaces
      }
  
 -    pub(crate) fn refresh(&mut self, _remove_not_listed_interfaces: bool) {}
 +    pub(crate) fn refresh(&mut self, remove_not_listed_interfaces: bool) {
-+        unsafe {
-+            self.refresh_interfaces(true);
++        let enumerated = unsafe { self.refresh_interfaces(true) };
++        if !enumerated {
++            return;
 +        }
 +        if remove_not_listed_interfaces {
 +            self.interfaces.retain(|_, interface| {
@@ -457,9 +481,9 @@ index f042087b..6f31ee2c 100644
 +        refresh_networks_addresses(&mut self.interfaces);
 +    }
 +
-+    unsafe fn refresh_interfaces(&mut self, refresh_all: bool) {
++    unsafe fn refresh_interfaces(&mut self, refresh_all: bool) -> bool {
 +        let Some(entries) = InterfaceAddress::new() else {
-+            return;
++            return false;
 +        };
 +        if refresh_all {
 +            for interface in self.interfaces.values_mut() {
@@ -503,6 +527,7 @@ index f042087b..6f31ee2c 100644
 +                }
 +            }
 +        }
++        true
 +    }
 +}
 +
