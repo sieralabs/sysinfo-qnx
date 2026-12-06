@@ -40,7 +40,7 @@ else
     cp "$BIN" "$TMPDIR/$NAME"
 fi
 
-if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -m 700 '$REMOTE_DIR' && printf %s '$OWNER' > '$OWNER_FILE'"; then
+if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p '$QNX_REMOTE_DIR' && mkdir -m 700 '$REMOTE_DIR' && printf %s '$OWNER' > '$OWNER_FILE'"; then
     if ssh "${SSH_OPTS[@]}" "$TARGET" "test x\$(cat $OWNER_FILE 2>/dev/null) = x$OWNER" >/dev/null 2>&1; then
         echo "warning: staging creation reply was lost, but ownership was verified" >&2
     else
