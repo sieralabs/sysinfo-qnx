@@ -1,4 +1,4 @@
-From d9d3f07dbe2952d1ef58f4ab849bf3cb40aafae7 Mon Sep 17 00:00:00 2001
+From 599d4ac89894691b710f477cd86ea5b4c195b00f Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:27:32 +0000
 Subject: [PATCH] qnx: add process backend
@@ -6,11 +6,11 @@ Subject: [PATCH] qnx: add process backend
 Implement process enumeration and refresh through /proc ctl devctl commands, executable and command-line readers, vmstat memory parsing, CPU deltas, process status mapping, process-local thread IDs, signal delivery, and QNX process tests.
 ---
  src/common/system.rs    |  12 +-
- src/unix/qnx/process.rs | 626 ++++++++++++++++++++++++++++++++++++++--
+ src/unix/qnx/process.rs | 622 ++++++++++++++++++++++++++++++++++++++--
  src/unix/utils.rs       |   1 +
  tests/process.rs        |  19 +-
- tests/qnx_process.rs    | 120 ++++++++
- 5 files changed, 736 insertions(+), 42 deletions(-)
+ tests/qnx_process.rs    | 143 +++++++++
+ 5 files changed, 755 insertions(+), 42 deletions(-)
  create mode 100644 tests/qnx_process.rs
 
 diff --git a/src/common/system.rs b/src/common/system.rs
@@ -51,7 +51,7 @@ index fb6ade0..a6fc928 100644
              ) => {
                  self.inner.tasks.as_ref()
 diff --git a/src/unix/qnx/process.rs b/src/unix/qnx/process.rs
-index e4fc1f0..20195a3 100644
+index e4fc1f0..c362b14 100644
 --- a/src/unix/qnx/process.rs
 +++ b/src/unix/qnx/process.rs
 @@ -1,38 +1,155 @@
@@ -365,7 +365,7 @@ index e4fc1f0..20195a3 100644
      }
  
      pub(crate) fn open_files(&self) -> Option<usize> {
-@@ -139,7 +296,416 @@ impl ProcessInner {
+@@ -139,7 +296,412 @@ impl ProcessInner {
      }
  
      #[cfg(feature = "gpu")]
@@ -489,7 +489,12 @@ index e4fc1f0..20195a3 100644
 +        update_cpu_usage(process, info, wall_time);
 +    }
 +
-+    let threads = read_threads(ctl, info.num_threads);
++    let thread_count = if refresh_kind.tasks() {
++        info.num_threads
++    } else {
++        1
++    };
++    let threads = read_threads(ctl, thread_count);
 +    process.status = threads
 +        .first()
 +        .map(|thread| ProcessStatus::from(thread.state))
@@ -516,13 +521,8 @@ index e4fc1f0..20195a3 100644
 +        process.cmd = read_cmdline(process.pid);
 +    }
 +    if process.name.is_empty() || exe_updated {
-+        process.name = process_name(process);
-+        if process.name.is_empty()
-+            && let Some(exe) = read_exe(process.pid)
-+            && let Some(name) = exe.file_name()
-+        {
-+            process.name = name.to_os_string();
-+        }
++        let exe_for_name = process.exe.clone().or_else(|| read_exe(process.pid));
++        process.name = process_name(exe_for_name.as_deref(), &process.cmd);
 +    }
 +}
 +
@@ -689,12 +689,8 @@ index e4fc1f0..20195a3 100644
 +        .collect()
 +}
 +
-+fn process_name(process: &ProcessInner) -> OsString {
-+    let candidates = process
-+        .exe
-+        .as_deref()
-+        .into_iter()
-+        .chain(process.cmd.first().map(Path::new));
++fn process_name(exe: Option<&Path>, cmd: &[OsString]) -> OsString {
++    let candidates = exe.into_iter().chain(cmd.first().map(Path::new));
 +    for candidate in candidates {
 +        if let Some(name) = candidate.file_name()
 +            && !name.is_empty()
@@ -871,10 +867,10 @@ index 4c82f58..8d333c8 100644
          // On windows we can get the exit status as long as we have a handle.
 diff --git a/tests/qnx_process.rs b/tests/qnx_process.rs
 new file mode 100644
-index 0000000..01e4faa
+index 0000000..c2f96f4
 --- /dev/null
 +++ b/tests/qnx_process.rs
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,143 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +#![cfg(all(feature = "system", target_os = "qnx"))]
@@ -897,13 +893,33 @@ index 0000000..01e4faa
 +#[test]
 +fn process_list_matches_numeric_proc_entries() {
 +    let mut system = System::new().expect("failed to create System");
-+    system.refresh_processes_specifics(
-+        ProcessesToUpdate::All,
-+        true,
-+        ProcessRefreshKind::everything(),
-+    );
++    let mut last_counts = (0, 0);
 +
-+    assert_eq!(system.processes().len(), numeric_proc_entries());
++    for _ in 0..20 {
++        system.refresh_processes_specifics(
++            ProcessesToUpdate::All,
++            true,
++            ProcessRefreshKind::everything(),
++        );
++        let sysinfo_count = system.processes().len();
++        let proc_count = numeric_proc_entries();
++        last_counts = (sysinfo_count, proc_count);
++
++        if sysinfo_count == proc_count {
++            // Process turnover can make independently collected snapshots disagree. Require
++            // equality to survive a short stable interval before accepting it.
++            std::thread::sleep(std::time::Duration::from_millis(10));
++            if numeric_proc_entries() == proc_count {
++                return;
++            }
++        }
++        std::thread::sleep(std::time::Duration::from_millis(25));
++    }
++
++    panic!(
++        "process count did not converge: sysinfo={}, numeric /proc entries={}",
++        last_counts.0, last_counts.1
++    );
 +}
 +
 +#[test]
@@ -930,7 +946,10 @@ index 0000000..01e4faa
 +    assert!(process.virtual_memory() >= process.memory());
 +    assert!(process.start_time() > 0);
 +    assert!(process.tasks().is_some_and(|tasks| !tasks.is_empty()));
-+    assert!(!matches!(process.status(), sysinfo::ProcessStatus::Unknown(0)));
++    assert!(!matches!(
++        process.status(),
++        sysinfo::ProcessStatus::Unknown(0)
++    ));
 +}
 +
 +#[test]
