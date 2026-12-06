@@ -160,7 +160,7 @@ fn render(system: &System, disks: &Disks, networks: &Networks, network_sample_se
     out.push('\n');
 
     out.push_str("QNX threads        PRI POLICY  STATE     CPU TID\n");
-    let threads = qnx_threads::top_threads(4);
+    let threads = qnx_threads::top_threads(4, Some("qnx-demo-busy"));
     if threads.is_empty() {
         out.push_str("(available on QNX targets)\n");
     } else {

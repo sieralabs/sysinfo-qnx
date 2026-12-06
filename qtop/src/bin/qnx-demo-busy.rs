@@ -1,6 +1,7 @@
 // Take a look at the license at the top of the repository in the LICENSE file.
 
 use std::hint::spin_loop;
+use std::time::{Duration, Instant};
 
 fn main() {
     if !set_fifo_priority() {
@@ -8,7 +9,11 @@ fn main() {
         std::process::exit(1);
     }
     loop {
-        spin_loop();
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(9) {
+            spin_loop();
+        }
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 

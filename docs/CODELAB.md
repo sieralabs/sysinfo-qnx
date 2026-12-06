@@ -57,6 +57,7 @@ Use the quickstart image supplied by QNX. A typical flow is:
 ```sh
 cd ~/qnx800/images/qemu
 ./unpack_qemu_image.sh
+cd -
 ```
 
 Then start the x86_64 image with SSH enabled. Keep the exact command used by your image packaging; the important properties are:
@@ -70,11 +71,13 @@ Set the target variable if it differs from the default:
 
 ```sh
 export QNX_SSH_TARGET=root@127.0.0.1
-# If SSH is forwarded to a nonstandard port, configure it in ~/.ssh/config:
+# If SSH is forwarded to a nonstandard port, configure ~/.ssh/config as shown
+# and use the alias instead:
 # Host qnx-qemu
 #   HostName 127.0.0.1
 #   Port 2222
 #   User root
+# export QNX_SSH_TARGET=qnx-qemu
 ```
 
 Verify connectivity:
@@ -86,6 +89,8 @@ ssh "$QNX_SSH_TARGET" 'uname -a; pidin info | head'
 You should see QNX 8.0 and the target's memory/CPU inventory.
 
 ## 5. Fetch and patch upstream `sysinfo`
+
+This codelab describes the integrated repository after the lane pull requests are combined. The fetch, target-test, and evidence scripts are part of that integrated tree.
 
 ```sh
 ./scripts/fetch-upstream.sh
@@ -134,7 +139,10 @@ If these tests fail, do not patch around them in the backend. Fix the FFI layout
 
 ## 8. Run the upstream test suite on target
 
+Return to the repository root, then run the target-test script:
+
 ```sh
+cd ../..
 ./scripts/test-on-target.sh
 ```
 
@@ -147,8 +155,8 @@ From the repository root:
 ```sh
 cd qtop
 cargo build --release --target x86_64-pc-qnx
-scp ../target/x86_64-pc-qnx/release/qtop "$QNX_SSH_TARGET:/data/tmp/qtop"
-scp ../target/x86_64-pc-qnx/release/qnx-demo-busy "$QNX_SSH_TARGET:/data/tmp/qnx-demo-busy"
+scp target/x86_64-pc-qnx/release/qtop "$QNX_SSH_TARGET:/data/tmp/qtop"
+scp target/x86_64-pc-qnx/release/qnx-demo-busy "$QNX_SSH_TARGET:/data/tmp/qnx-demo-busy"
 ssh "$QNX_SSH_TARGET" /data/tmp/qtop
 ```
 

@@ -4,7 +4,7 @@
 pub(crate) use qnx::top_threads;
 
 #[cfg(not(target_os = "qnx"))]
-pub(crate) fn top_threads(_limit: usize) -> Vec<ThreadInfo> {
+pub(crate) fn top_threads(_limit: usize, _preferred_process: Option<&str>) -> Vec<ThreadInfo> {
     Vec::new()
 }
 
@@ -115,7 +115,7 @@ mod qnx {
         ) -> c_int;
     }
 
-    pub(crate) fn top_threads(limit: usize) -> Vec<ThreadInfo> {
+    pub(crate) fn top_threads(limit: usize, preferred_process: Option<&str>) -> Vec<ThreadInfo> {
         let mut seen = HashSet::new();
         let mut threads = Vec::new();
         let Ok(entries) = fs::read_dir("/proc") else {
@@ -185,7 +185,18 @@ mod qnx {
                 .then(a.pid.cmp(&b.pid))
                 .then(a.tid.cmp(&b.tid))
         });
-        threads.truncate(limit);
+        if limit == 0 {
+            return Vec::new();
+        }
+        let preferred_index = preferred_process
+            .and_then(|name| threads.iter().position(|thread| thread.name == name));
+        if let Some(index) = preferred_index.filter(|index| *index >= limit) {
+            let preferred = threads.remove(index);
+            threads.truncate(limit - 1);
+            threads.push(preferred);
+        } else {
+            threads.truncate(limit);
+        }
         threads
     }
 

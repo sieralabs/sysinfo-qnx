@@ -1,18 +1,18 @@
-From 75bc9da804585a5654d20b2e6d151bd527823fba Mon Sep 17 00:00:00 2001
+From 8c5996f83d4029e49f992c3a0d578e29beec70d7 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:36:08 +0000
 Subject: [PATCH] qnx: add system memory and CPU backends
 
 ---
- src/unix/qnx/cpu.rs    | 219 +++++++++++++++++++++++++++++++-
+ src/unix/qnx/cpu.rs    | 224 ++++++++++++++++++++++++++++++++-
  src/unix/qnx/system.rs | 276 +++++++++++++++++++++++++++++------------
- 2 files changed, 413 insertions(+), 82 deletions(-)
+ 2 files changed, 418 insertions(+), 82 deletions(-)
 
 diff --git a/src/unix/qnx/cpu.rs b/src/unix/qnx/cpu.rs
-index 9ef70f6..d66b631 100644
+index 9ef70f6..7d90cb8 100644
 --- a/src/unix/qnx/cpu.rs
 +++ b/src/unix/qnx/cpu.rs
-@@ -1,25 +1,232 @@
+@@ -1,25 +1,237 @@
  // Take a look at the license at the top of the repository in the LICENSE file.
  
 -pub(crate) struct CpuInner;
@@ -45,13 +45,12 @@ index 9ef70f6..d66b631 100644
 +impl CpusWrapper {
 +    pub(crate) fn new() -> Self {
 +        let nb_cpus = cpu_count();
-+        let procnto_fd = unsafe { open(c"/proc/1/ctl".as_ptr(), O_RDONLY) };
 +        Self {
 +            global_cpu_usage: 0.,
 +            cpus: Vec::with_capacity(nb_cpus),
 +            got_cpu_frequency: false,
 +            nb_cpus,
-+            procnto_fd,
++            procnto_fd: -1,
 +            idle_samples: vec![CpuSample::default(); nb_cpus],
 +        }
 +    }
@@ -90,7 +89,10 @@ index 9ef70f6..d66b631 100644
 +
 +    fn refresh_cpu_usage(&mut self) {
 +        if self.procnto_fd < 0 {
-+            return;
++            self.procnto_fd = unsafe { open(c"/proc/1/ctl".as_ptr(), O_RDONLY) };
++            if self.procnto_fd < 0 {
++                return;
++            }
 +        }
 +        let Some(now) = monotonic_time_ns() else {
 +            return;
@@ -99,6 +101,9 @@ index 9ef70f6..d66b631 100644
 +        let idle_times = (0..self.cpus.len())
 +            .map(|position| self.read_idle_time(position))
 +            .collect::<Vec<_>>();
++        if idle_times.iter().any(Option::is_none) {
++            return;
++        }
 +
 +        let mut total_usage = 0_f32;
 +        let mut measured_cpus = 0_usize;
