@@ -1,0 +1,45 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: nightly-2026-11-09
+          components: rust-src
+
+      - name: Fetch upstream and apply patches
+        run: scripts/fetch-upstream.sh
+
+      - name: Check x86_64 QNX
+        working-directory: build/sysinfo
+        run: cargo check --target x86_64-pc-qnx --no-default-features --features component,disk,gpu,network,system,user -Zbuild-std=std,panic_abort
+
+      - name: Check AArch64 QNX
+        working-directory: build/sysinfo
+        run: cargo check --target aarch64-unknown-qnx --no-default-features --features component,disk,gpu,network,system,user -Zbuild-std=std,panic_abort
+
+      - name: Check QNX test targets compile
+        working-directory: build/sysinfo
+        run: cargo check --target x86_64-pc-qnx --no-default-features --features component,disk,gpu,network,system,user --tests -Zbuild-std=std,panic_abort
+
+      - name: Validate probe assembly parser
+        run: scripts/test-asm2kv.sh
+
+      - name: Validate shell syntax
+        run: |
+          for script in qnx/mkimage.sh qnx/run-on-target.sh scripts/fetch-upstream.sh scripts/refresh-patches.sh scripts/test-on-target.sh scripts/record-evidence.sh; do
+            bash -n "$script"
+          done
