@@ -24,7 +24,7 @@ TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 OWNER=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 REMOTE_DIR="$QNX_REMOTE_DIR/sysinfo-runner-$TOKEN"
 REMOTE="$REMOTE_DIR/program"
-OWNER_FILE="$REMOTE_DIR/owner"
+OWNER_FILE="$QNX_REMOTE_DIR/.sysinfo-runner-$TOKEN.owner"
 
 remote_dquote() {
     local escaped
@@ -42,11 +42,11 @@ QNX_REMOTE_DIR_Q=$(remote_dquote "$QNX_REMOTE_DIR")
 REMOTE_DIR_Q=$(remote_dquote "$REMOTE_DIR")
 REMOTE_Q=$(remote_dquote "$REMOTE")
 OWNER_FILE_Q=$(remote_dquote "$OWNER_FILE")
-TRAP_BODY="test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER && rm -rf $REMOTE_DIR_Q"
-TRAP_BODY_Q=$(remote_squote "$TRAP_BODY")
+CLEANUP_BODY="if test -f $OWNER_FILE_Q; then if test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER; then rm -rf $REMOTE_DIR_Q; if test ! -d $REMOTE_DIR_Q; then rm -f $OWNER_FILE_Q; fi; fi; fi; test ! -d $REMOTE_DIR_Q && test ! -e $OWNER_FILE_Q"
+TRAP_BODY_Q=$(remote_squote "$CLEANUP_BODY")
 
 cleanup() {
-    if ! ssh "${SSH_OPTS[@]}" "$TARGET" "test ! -d $REMOTE_DIR_Q || { test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER && rm -rf $REMOTE_DIR_Q; }" >/dev/null 2>&1; then
+    if ! ssh "${SSH_OPTS[@]}" "$TARGET" "$CLEANUP_BODY" >/dev/null 2>&1; then
         echo "warning: remote staging directory $REMOTE_DIR was not verifiably removed; inspect it manually" >&2
     fi
 }
@@ -59,6 +59,13 @@ else
     cp "$BIN" "$TMPDIR/$NAME"
 fi
 
+SCP_OPTS=()
+printf probe > "$TMPDIR/scp-probe"
+if scp -O "$TMPDIR/scp-probe" "$TMPDIR/scp-probe-copy" >/dev/null 2>&1; then
+    SCP_OPTS=(-O)
+fi
+rm -f "$TMPDIR/scp-probe" "$TMPDIR/scp-probe-copy"
+
 if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p $QNX_REMOTE_DIR_Q && mkdir -m 700 $REMOTE_DIR_Q && printf %s '$OWNER' > $OWNER_FILE_Q"; then
     if ssh "${SSH_OPTS[@]}" "$TARGET" "test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER" >/dev/null 2>&1; then
         echo "warning: staging creation reply was lost, but ownership was verified" >&2
@@ -68,8 +75,8 @@ if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p $QNX_REMOTE_DIR_Q && mkdir -m 700 
     fi
 fi
 trap 'rm -rf "$TMPDIR"; cleanup' EXIT
-# Keep scp in shell-compatible mode: SFTP mode treats remote shell quotes literally.
-scp -O "${SSH_OPTS[@]}" "$TMPDIR/$NAME" "$TARGET:$REMOTE_Q"
+# Keep scp in shell-compatible mode when supported: SFTP mode treats remote shell quotes literally.
+scp "${SCP_OPTS[@]}" "${SSH_OPTS[@]}" "$TMPDIR/$NAME" "$TARGET:$REMOTE_Q"
 if [ "$#" -gt 0 ]; then
     printf -v ARGS ' %q' "$@"
 else
