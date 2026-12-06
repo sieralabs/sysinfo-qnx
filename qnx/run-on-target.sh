@@ -67,7 +67,7 @@ if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p $QNX_REMOTE_DIR_Q && mkdir -m 700 
         exit 1
     fi
 fi
-trap 'rm -rf "$TMPDIR"; cleanup' EXIT
+trap 'cleanup; rm -rf "$TMPDIR"' EXIT
 ssh "${SSH_OPTS[@]}" "$TARGET" "cat > $REMOTE_Q" < "$TMPDIR/$NAME"
 if [ "$#" -gt 0 ]; then
     printf -v ARGS ' %q' "$@"
