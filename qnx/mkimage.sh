@@ -62,7 +62,7 @@ net)
     ;;
 build)
     command -v mkqnximage >/dev/null || { echo "mkqnximage not found; source qnx/env.sh after installing QNX SDP 8.0" >&2; exit 1; }
-    [ -f "$SSH_KEY.pub" ] || ssh-keygen -q -t ed25519 -N '' -f "$SSH_KEY"
+    [ -f "$SSH_KEY.pub" ] || (umask 077; ssh-keygen -q -t ed25519 -N '' -f "$SSH_KEY")
     mkdir -p "$QNX_VM_DIR"
     cd "$QNX_VM_DIR"
     if [ ! -d local ]; then
