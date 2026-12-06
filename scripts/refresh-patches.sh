@@ -11,12 +11,17 @@ PATCHES="$ROOT/patches"
 STAGE="$ROOT/patches.new.$$"
 BACKUP="$ROOT/patches.old.$$"
 replacement_started=0
+install_started=0
 rm -rf "$STAGE" "$BACKUP"
 mkdir -p "$PATCHES" "$STAGE" "$BACKUP"
 cleanup() {
     rm -rf "$STAGE"
     if ((replacement_started)); then
-        rm -f "$PATCHES"/*.patch
+        if ((install_started)); then
+            for patch in "${generated[@]}"; do
+                rm -f "$PATCHES/$(basename "$patch")"
+            done
+        fi
         if compgen -G "$BACKUP/*.patch" >/dev/null; then
             if mv "$BACKUP"/*.patch "$PATCHES/" 2>/dev/null; then
                 rm -rf "$BACKUP"
@@ -43,9 +48,11 @@ existing=("$PATCHES"/*.patch)
 if ((${#existing[@]})); then
     mv "${existing[@]}" "$BACKUP/"
 fi
+install_started=1
 for patch in "${generated[@]}"; do
     mv "$patch" "$PATCHES/$(basename "$patch")"
 done
+install_started=0
 replacement_started=0
 rm -rf "$BACKUP"
 printf 'wrote %s patch file(s)\n' "${#generated[@]}"
