@@ -60,11 +60,12 @@ else
 fi
 
 SCP_OPTS=()
-printf probe > "$TMPDIR/scp-probe"
-if scp -O "$TMPDIR/scp-probe" "$TMPDIR/scp-probe-copy" >/dev/null 2>&1; then
+mkdir "$TMPDIR/scp-probe.d"
+printf probe > "$TMPDIR/scp-probe.d/input"
+if scp -O "$TMPDIR/scp-probe.d/input" "$TMPDIR/scp-probe.d/output" >/dev/null 2>&1; then
     SCP_OPTS=(-O)
 fi
-rm -f "$TMPDIR/scp-probe" "$TMPDIR/scp-probe-copy"
+rm -rf "$TMPDIR/scp-probe.d"
 
 if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p $QNX_REMOTE_DIR_Q && mkdir -m 700 $REMOTE_DIR_Q && printf %s '$OWNER' > $OWNER_FILE_Q"; then
     if ssh "${SSH_OPTS[@]}" "$TARGET" "test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER" >/dev/null 2>&1; then
