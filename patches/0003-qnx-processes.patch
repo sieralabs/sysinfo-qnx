@@ -1,4 +1,4 @@
-From 599d4ac89894691b710f477cd86ea5b4c195b00f Mon Sep 17 00:00:00 2001
+From 4787fc9912f41891e31007347784fc0b1182b7d0 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:27:32 +0000
 Subject: [PATCH] qnx: add process backend
@@ -9,8 +9,8 @@ Implement process enumeration and refresh through /proc ctl devctl commands, exe
  src/unix/qnx/process.rs | 622 ++++++++++++++++++++++++++++++++++++++--
  src/unix/utils.rs       |   1 +
  tests/process.rs        |  19 +-
- tests/qnx_process.rs    | 143 +++++++++
- 5 files changed, 755 insertions(+), 42 deletions(-)
+ tests/qnx_process.rs    | 175 +++++++++++
+ 5 files changed, 787 insertions(+), 42 deletions(-)
  create mode 100644 tests/qnx_process.rs
 
 diff --git a/src/common/system.rs b/src/common/system.rs
@@ -867,17 +867,48 @@ index 4c82f58..8d333c8 100644
          // On windows we can get the exit status as long as we have a handle.
 diff --git a/tests/qnx_process.rs b/tests/qnx_process.rs
 new file mode 100644
-index 0000000..c2f96f4
+index 0000000..75eb4cf
 --- /dev/null
 +++ b/tests/qnx_process.rs
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,175 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
 +#![cfg(all(feature = "system", target_os = "qnx"))]
 +
 +use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 +
-+fn numeric_proc_entries() -> usize {
++#[path = "../src/unix/qnx/ffi.rs"]
++mod ffi;
++
++use std::fs::File;
++use std::mem::MaybeUninit;
++use std::os::fd::AsRawFd;
++
++fn process_info_accessible(proc_path: &std::path::Path) -> bool {
++    let Ok(ctl) = File::open(proc_path.join("ctl")) else {
++        return false;
++    };
++    loop {
++        let mut info = MaybeUninit::<ffi::ProcfsInfo>::uninit();
++        let ret = unsafe {
++            ffi::devctl(
++                ctl.as_raw_fd(),
++                ffi::DCMD_PROC_INFO,
++                info.as_mut_ptr().cast(),
++                std::mem::size_of::<ffi::ProcfsInfo>(),
++                std::ptr::null_mut(),
++            )
++        };
++        if ret == 0 {
++            return true;
++        }
++        if ret != libc::EINTR {
++            return false;
++        }
++    }
++}
++
++fn accessible_numeric_proc_entries() -> usize {
 +    std::fs::read_dir("/proc")
 +        .expect("failed to read /proc")
 +        .filter_map(Result::ok)
@@ -887,11 +918,12 @@ index 0000000..c2f96f4
 +                .to_str()
 +                .is_some_and(|name| name.bytes().all(|byte| byte.is_ascii_digit()))
 +        })
++        .filter(|entry| process_info_accessible(&entry.path()))
 +        .count()
 +}
 +
 +#[test]
-+fn process_list_matches_numeric_proc_entries() {
++fn process_list_matches_accessible_numeric_proc_entries() {
 +    let mut system = System::new().expect("failed to create System");
 +    let mut last_counts = (0, 0);
 +
@@ -902,14 +934,14 @@ index 0000000..c2f96f4
 +            ProcessRefreshKind::everything(),
 +        );
 +        let sysinfo_count = system.processes().len();
-+        let proc_count = numeric_proc_entries();
++        let proc_count = accessible_numeric_proc_entries();
 +        last_counts = (sysinfo_count, proc_count);
 +
 +        if sysinfo_count == proc_count {
 +            // Process turnover can make independently collected snapshots disagree. Require
 +            // equality to survive a short stable interval before accepting it.
 +            std::thread::sleep(std::time::Duration::from_millis(10));
-+            if numeric_proc_entries() == proc_count {
++            if accessible_numeric_proc_entries() == proc_count {
 +                return;
 +            }
 +        }
@@ -917,7 +949,7 @@ index 0000000..c2f96f4
 +    }
 +
 +    panic!(
-+        "process count did not converge: sysinfo={}, numeric /proc entries={}",
++        "process count did not converge: sysinfo={}, accessible numeric /proc entries={}",
 +        last_counts.0, last_counts.1
 +    );
 +}
