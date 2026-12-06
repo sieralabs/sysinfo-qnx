@@ -1,4 +1,4 @@
-From 8c5996f83d4029e49f992c3a0d578e29beec70d7 Mon Sep 17 00:00:00 2001
+From f8fd3329225b422e5233c9112f2e6673a7eed6ca Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:36:08 +0000
 Subject: [PATCH] qnx: add system memory and CPU backends
@@ -9,7 +9,7 @@ Subject: [PATCH] qnx: add system memory and CPU backends
  2 files changed, 418 insertions(+), 82 deletions(-)
 
 diff --git a/src/unix/qnx/cpu.rs b/src/unix/qnx/cpu.rs
-index 9ef70f6..7d90cb8 100644
+index 9ef70f6..ca4c357 100644
 --- a/src/unix/qnx/cpu.rs
 +++ b/src/unix/qnx/cpu.rs
 @@ -1,25 +1,237 @@
@@ -24,7 +24,7 @@ index 9ef70f6..7d90cb8 100644
 +use super::ffi;
 +use super::system::{cpu_count, syspage_string};
 +
-+use libc::{O_RDONLY, c_void, close, open, timespec};
++use libc::{O_CLOEXEC, O_RDONLY, c_void, close, open, timespec};
 +
 +pub(crate) struct CpusWrapper {
 +    pub(crate) global_cpu_usage: f32,
@@ -89,7 +89,7 @@ index 9ef70f6..7d90cb8 100644
 +
 +    fn refresh_cpu_usage(&mut self) {
 +        if self.procnto_fd < 0 {
-+            self.procnto_fd = unsafe { open(c"/proc/1/ctl".as_ptr(), O_RDONLY) };
++            self.procnto_fd = unsafe { open(c"/proc/1/ctl".as_ptr(), O_RDONLY | O_CLOEXEC) };
 +            if self.procnto_fd < 0 {
 +                return;
 +            }
