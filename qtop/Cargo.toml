@@ -1,0 +1,17 @@
+[package]
+name = "qtop"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "QNX system monitor demo built on sysinfo"
+default-run = "qtop"
+
+[dependencies]
+sysinfo = { path = "../build/sysinfo" }
+libc = "0.2.191"
+
+[profile.release]
+opt-level = 2
+debug = false
+strip = true
+lto = true
