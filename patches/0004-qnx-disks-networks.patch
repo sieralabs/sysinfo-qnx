@@ -1,13 +1,13 @@
-From c2bb0a4bf9e413110d50c7db52683777ad3ca088 Mon Sep 17 00:00:00 2001
+From 1dba70ebbdc4a864d8176e397ea174c4caab334b Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:16:54 +0000
 Subject: [PATCH] qnx: add disks and networks backends
 
 ---
  src/unix/network_helper.rs |  16 +-
- src/unix/qnx/disk.rs       | 303 ++++++++++++++++++++++++++++++++++---
+ src/unix/qnx/disk.rs       | 306 ++++++++++++++++++++++++++++++++++---
  src/unix/qnx/network.rs    | 274 ++++++++++++++++++++++++++++++---
- 3 files changed, 550 insertions(+), 43 deletions(-)
+ 3 files changed, 553 insertions(+), 43 deletions(-)
 
 diff --git a/src/unix/network_helper.rs b/src/unix/network_helper.rs
 index c36fd587..e855e717 100644
@@ -58,7 +58,7 @@ index c36fd587..e855e717 100644
  unsafe fn parse_interface_address(ifap: &libc::ifaddrs) -> Option<MacAddr> {
      let sock_addr = ifap.ifa_addr;
 diff --git a/src/unix/qnx/disk.rs b/src/unix/qnx/disk.rs
-index 82250065..662921a6 100644
+index 82250065..916e666d 100644
 --- a/src/unix/qnx/disk.rs
 +++ b/src/unix/qnx/disk.rs
 @@ -1,51 +1,76 @@
@@ -236,7 +236,7 @@ index 82250065..662921a6 100644
      }
  
      pub(crate) fn list(&self) -> &[Disk] {
-@@ -85,3 +164,191 @@ impl crate::unix::DisksInner {
+@@ -85,3 +164,194 @@ impl crate::unix::DisksInner {
          &mut self.disks
      }
  }
@@ -410,9 +410,12 @@ index 82250065..662921a6 100644
 +fn process_is_network_filesystem(pid: i32) -> bool {
 +    let mut saw_identity = false;
 +    let mut commands = Vec::new();
-+    if let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exefile")) {
++    // QNX exposes exefile as a procfs file containing the executable path,
++    // not as a symbolic link.
++    if let Ok(exe) = std::fs::read(format!("/proc/{pid}/exefile")) {
 +        saw_identity = true;
-+        commands.push(exe.to_string_lossy().to_ascii_lowercase());
++        let exe = exe.split(|byte| *byte == 0).next().unwrap_or_default();
++        commands.push(String::from_utf8_lossy(exe).to_ascii_lowercase());
 +    }
 +    if let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) {
 +        saw_identity = true;
