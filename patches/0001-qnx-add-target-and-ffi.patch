@@ -46,7 +46,7 @@ index 70bcfd92..e228ddda 100644
              target_os = "android",
              target_os = "macos",
              target_os = "ios",
-+            target_os = "qnx",
++            target_os = "nto",
          )
      ) => {
          uid!(libc::uid_t, std::str::FromStr);
@@ -58,7 +58,7 @@ index fb6ade02..7807ed83 100644
              target_os = "android",
              target_os = "macos",
              target_os = "ios",
-+            target_os = "qnx",
++            target_os = "nto",
          )
      ) => {
          use libc::pid_t;
@@ -66,7 +66,7 @@ index fb6ade02..7807ed83 100644
              target_os = "android",
              target_os = "macos",
              target_os = "ios",
-+            target_os = "qnx",
++            target_os = "nto",
          ) => {
              fn inner() -> Result<Pid, Error> {
                  unsafe { Ok(Pid(libc::getpid())) }
@@ -79,7 +79,7 @@ index 6a95a8e4..39b9fd9b 100644
          target_os = "macos", target_os = "ios",
          target_os = "linux", target_os = "android",
 -        target_os = "freebsd", target_os = "netbsd") =>
-+        target_os = "freebsd", target_os = "netbsd", target_os = "qnx") =>
++        target_os = "freebsd", target_os = "netbsd", target_os = "nto") =>
      {
          mod unix;
          #[allow(unused_imports)]
@@ -91,7 +91,7 @@ index d423e63c..f4b2e353 100644
          }
  
          #[inline]
-+        #[cfg_attr(target_os = "qnx", allow(dead_code))]
++        #[cfg_attr(target_os = "nto", allow(dead_code))]
          pub(crate) fn convert_signal(s: Signal) -> Option<$kind> {
              match s {
                  $(Signal::$signal => Some($map),)*
@@ -99,7 +99,7 @@ index d423e63c..f4b2e353 100644
          }
  
          #[inline]
-+        #[cfg_attr(target_os = "qnx", allow(dead_code))]
++        #[cfg_attr(target_os = "nto", allow(dead_code))]
          pub(crate) fn convert_signal(s: Signal) -> Option<$kind> {
              match s {
                  $(Signal::$signal => Some($map),)*
@@ -119,7 +119,7 @@ index e289d745..a215e980 100644
          pub(crate) use libc::__errno_location as libc_errno;
 -        #[cfg(target_os = "android")]
 +    }
-+    target_os = "qnx" => {
++    target_os = "nto" => {
 +        pub(crate) mod qnx;
 +        pub(crate) use qnx as sys;
 +
@@ -1621,7 +1621,7 @@ index 4f6ecde2..56c5c043 100644
          all(target_os = "macos", feature = "apple-sandbox",)
      ))
  ))]
-+#[cfg_attr(target_os = "qnx", allow(dead_code))]
++#[cfg_attr(target_os = "nto", allow(dead_code))]
  pub(crate) fn wait_process(pid: crate::Pid) -> Option<std::process::ExitStatus> {
      use std::os::unix::process::ExitStatusExt;
  
