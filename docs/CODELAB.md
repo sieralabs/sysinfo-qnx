@@ -157,10 +157,13 @@ From the repository root:
 ```sh
 cd qtop
 cargo build --release --target x86_64-pc-qnx
+ssh "$QNX_SSH_TARGET" 'mkdir -p /data/tmp/qtop-demo'
 scp target/x86_64-pc-qnx/release/qtop "$QNX_SSH_TARGET:/data/tmp/qtop"
-scp target/x86_64-pc-qnx/release/qnx-demo-busy "$QNX_SSH_TARGET:/data/tmp/qnx-demo-busy"
+scp target/x86_64-pc-qnx/release/qnx-demo-busy "$QNX_SSH_TARGET:/data/tmp/qtop-demo/qnx-demo-busy"
 ssh "$QNX_SSH_TARGET" /data/tmp/qtop
 ```
+
+The helper is placed in `qtop-demo` so the optional boot hook that watches `/data/tmp/qnx-demo-busy` does not restart it after a reboot.
 
 For a single terminal-frame snapshot instead of the refreshing display:
 
@@ -183,7 +186,7 @@ The display contains these panes at once:
 Start the SCHED_FIFO busy-loop helper built by the project. It stops automatically after ten minutes by default; pass a different number of seconds when a shorter or longer bounded run is needed:
 
 ```sh
-ssh "$QNX_SSH_TARGET" '/data/tmp/qnx-demo-busy >/dev/null 2>&1 &'
+ssh "$QNX_SSH_TARGET" '/data/tmp/qtop-demo/qnx-demo-busy >/dev/null 2>&1 &'
 ```
 
 Then watch:
