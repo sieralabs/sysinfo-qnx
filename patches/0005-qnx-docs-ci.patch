@@ -1,4 +1,4 @@
-From d0eb4e684f74727f30041a7b6f03aeb1ebcee725 Mon Sep 17 00:00:00 2001
+From 5bf4410badbcff8626fa70ab052777c51697d475 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:17:35 +0000
 Subject: [PATCH] qnx: add documentation and target checks
