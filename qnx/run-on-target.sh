@@ -26,8 +26,19 @@ REMOTE_DIR="$QNX_REMOTE_DIR/sysinfo-runner-$TOKEN"
 REMOTE="$REMOTE_DIR/program"
 OWNER_FILE="$REMOTE_DIR/owner"
 
+remote_dquote() {
+    local escaped
+    escaped=$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\$/\\$/g' -e 's/`/\\`/g')
+    printf '"%s"' "$escaped"
+}
+
+QNX_REMOTE_DIR_Q=$(remote_dquote "$QNX_REMOTE_DIR")
+REMOTE_DIR_Q=$(remote_dquote "$REMOTE_DIR")
+REMOTE_Q=$(remote_dquote "$REMOTE")
+OWNER_FILE_Q=$(remote_dquote "$OWNER_FILE")
+
 cleanup() {
-    if ! ssh "${SSH_OPTS[@]}" "$TARGET" "test ! -d $REMOTE_DIR || { test x\$(cat $OWNER_FILE 2>/dev/null) = x$OWNER && rm -rf $REMOTE_DIR; }" >/dev/null 2>&1; then
+    if ! ssh "${SSH_OPTS[@]}" "$TARGET" "test ! -d $REMOTE_DIR_Q || { test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER && rm -rf $REMOTE_DIR_Q; }" >/dev/null 2>&1; then
         echo "warning: remote staging directory $REMOTE_DIR was not verifiably removed; inspect it manually" >&2
     fi
 }
@@ -40,8 +51,8 @@ else
     cp "$BIN" "$TMPDIR/$NAME"
 fi
 
-if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p '$QNX_REMOTE_DIR' && mkdir -m 700 '$REMOTE_DIR' && printf %s '$OWNER' > '$OWNER_FILE'"; then
-    if ssh "${SSH_OPTS[@]}" "$TARGET" "test x\$(cat $OWNER_FILE 2>/dev/null) = x$OWNER" >/dev/null 2>&1; then
+if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p $QNX_REMOTE_DIR_Q && mkdir -m 700 $REMOTE_DIR_Q && printf %s '$OWNER' > $OWNER_FILE_Q"; then
+    if ssh "${SSH_OPTS[@]}" "$TARGET" "test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER" >/dev/null 2>&1; then
         echo "warning: staging creation reply was lost, but ownership was verified" >&2
     else
         echo "error: ownership of remote staging directory $REMOTE_DIR was not confirmed; not removing it automatically" >&2
@@ -49,14 +60,14 @@ if ! ssh "${SSH_OPTS[@]}" "$TARGET" "mkdir -p '$QNX_REMOTE_DIR' && mkdir -m 700 
     fi
 fi
 trap 'rm -rf "$TMPDIR"; cleanup' EXIT
-scp "${SSH_OPTS[@]}" "$TMPDIR/$NAME" "$TARGET:$REMOTE"
+scp "${SSH_OPTS[@]}" "$TMPDIR/$NAME" "$TARGET:$REMOTE_Q"
 if [ "$#" -gt 0 ]; then
     printf -v ARGS ' %q' "$@"
 else
     ARGS=
 fi
 set +e
-ssh "${SSH_OPTS[@]}" "$TARGET" "chmod 700 '$REMOTE' && { trap 'test x\$(cat $OWNER_FILE 2>/dev/null) = x$OWNER && rm -rf $REMOTE_DIR' EXIT; '$REMOTE'$ARGS; }"
+ssh "${SSH_OPTS[@]}" "$TARGET" "chmod 700 $REMOTE_Q && { trap 'test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER && rm -rf $REMOTE_DIR_Q' EXIT; $REMOTE_Q$ARGS; }"
 RC=$?
 set -e
 exit "$RC"
