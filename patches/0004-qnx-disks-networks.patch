@@ -34,7 +34,7 @@ index c36fd587..e855e717 100644
      target_os = "netbsd",
 -    target_os = "ios"
 +    target_os = "ios",
-+    target_os = "qnx"
++    target_os = "nto"
  ))]
  impl From<&libc::sockaddr_dl> for MacAddr {
      fn from(value: &libc::sockaddr_dl) -> Self {
@@ -53,7 +53,7 @@ index c36fd587..e855e717 100644
      target_os = "netbsd",
 -    target_os = "ios"
 +    target_os = "ios",
-+    target_os = "qnx"
++    target_os = "nto"
  ))]
  unsafe fn parse_interface_address(ifap: &libc::ifaddrs) -> Option<MacAddr> {
      let sock_addr = ifap.ifa_addr;
