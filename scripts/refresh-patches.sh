@@ -52,7 +52,7 @@ install_started=1
 for patch in "${generated[@]}"; do
     mv "$patch" "$PATCHES/$(basename "$patch")"
 done
-install_started=0
 replacement_started=0
+install_started=0
 rm -rf "$BACKUP"
 printf 'wrote %s patch file(s)\n' "${#generated[@]}"
