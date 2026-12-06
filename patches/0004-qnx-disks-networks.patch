@@ -1,13 +1,13 @@
-From 9dec33187a32b72578b28def0804ab9af1707066 Mon Sep 17 00:00:00 2001
+From 4b4f3e192ca38f61e2af74608bab97c9b7e244e7 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:16:54 +0000
 Subject: [PATCH] qnx: add disks and networks backends
 
 ---
  src/unix/network_helper.rs |  16 +-
- src/unix/qnx/disk.rs       | 310 ++++++++++++++++++++++++++++++++++---
- src/unix/qnx/network.rs    | 274 +++++++++++++++++++++++++++++---
- 3 files changed, 557 insertions(+), 43 deletions(-)
+ src/unix/qnx/disk.rs       | 325 +++++++++++++++++++++++++++++++++++--
+ src/unix/qnx/network.rs    | 274 ++++++++++++++++++++++++++++---
+ 3 files changed, 572 insertions(+), 43 deletions(-)
 
 diff --git a/src/unix/network_helper.rs b/src/unix/network_helper.rs
 index c36fd587..e855e717 100644
@@ -58,7 +58,7 @@ index c36fd587..e855e717 100644
  unsafe fn parse_interface_address(ifap: &libc::ifaddrs) -> Option<MacAddr> {
      let sock_addr = ifap.ifa_addr;
 diff --git a/src/unix/qnx/disk.rs b/src/unix/qnx/disk.rs
-index 82250065..fee1701e 100644
+index 82250065..f3030171 100644
 --- a/src/unix/qnx/disk.rs
 +++ b/src/unix/qnx/disk.rs
 @@ -1,51 +1,76 @@
@@ -169,7 +169,7 @@ index 82250065..fee1701e 100644
          true
      }
  
-@@ -67,14 +97,63 @@ impl DiskInner {
+@@ -67,14 +97,64 @@ impl DiskInner {
  
  impl crate::unix::DisksInner {
      pub(crate) fn new() -> Result<Self, Error> {
@@ -190,13 +190,14 @@ index 82250065..fee1701e 100644
 +        let mut seen = HashSet::new();
 +
 +        for mount_entry in mount_entries {
-+            let is_network = mount_entry.is_network_filesystem();
++            let network_classification = mount_entry.network_classification();
 +            // Unlike statvfs(2), this classification uses only procfs and the
-+            // resource-manager owner PID, so excluded NFS/CIFS mounts are never
-+            // touched and cannot block on an unreachable server.
-+            if is_network && !refresh_kind.network() {
++            // resource-manager owner PID, so excluded or unidentified mounts
++            // are never touched and cannot block on an unreachable server.
++            if network_classification != NetworkClassification::Local && !refresh_kind.network() {
 +                continue;
 +            }
++            let is_network = network_classification == NetworkClassification::Network;
 +            let mount_point = mount_entry.path;
 +            seen.insert(mount_point.clone());
 +            if let Some(position) = self
@@ -236,7 +237,7 @@ index 82250065..fee1701e 100644
      }
  
      pub(crate) fn list(&self) -> &[Disk] {
-@@ -85,3 +164,198 @@ impl crate::unix::DisksInner {
+@@ -85,3 +165,212 @@ impl crate::unix::DisksInner {
          &mut self.disks
      }
  }
@@ -315,13 +316,22 @@ index 82250065..fee1701e 100644
 +    registration: Option<String>,
 +}
 +
++#[derive(Clone, Copy, Eq, PartialEq)]
++enum NetworkClassification {
++    Local,
++    Network,
++    Unknown,
++}
++
 +impl MountEntry {
-+    fn is_network_filesystem(&self) -> bool {
++    fn network_classification(&self) -> NetworkClassification {
 +        // Pathname resolution uses the first registration. A network standby
 +        // behind a local filesystem must not hide that local filesystem.
 +        self.owner_pids
 +            .first()
-+            .map_or(true, |pid| process_is_network_filesystem(*pid))
++            .map_or(NetworkClassification::Unknown, |pid| {
++                process_network_classification(*pid)
++            })
 +    }
 +}
 +
@@ -407,7 +417,7 @@ index 82250065..fee1701e 100644
 +    i32::try_from(values[1]).ok()
 +}
 +
-+fn process_is_network_filesystem(pid: i32) -> bool {
++fn process_network_classification(pid: i32) -> NetworkClassification {
 +    let mut saw_identity = false;
 +    let mut commands = Vec::new();
 +    // QNX exposes exefile as a procfs file containing the executable path,
@@ -428,12 +438,17 @@ index 82250065..fee1701e 100644
 +    }
 +    if !saw_identity {
 +        // A mount whose owner cannot be identified may be a network filesystem.
-+        // Excluding it is safer than touching a possibly unreachable server.
-+        return true;
++        // Excluding it is safer than touching a possibly unreachable server,
++        // but it must not be reported as a confirmed network disk.
++        return NetworkClassification::Unknown;
 +    }
-+    commands.iter().any(|command| {
++    if commands.iter().any(|command| {
 +        command.contains("fs-nfs") || command.contains("fs-cifs") || command.contains("smb")
-+    })
++    }) {
++        NetworkClassification::Network
++    } else {
++        NetworkClassification::Local
++    }
 +}
 diff --git a/src/unix/qnx/network.rs b/src/unix/qnx/network.rs
 index f042087b..7f1aa4b6 100644
