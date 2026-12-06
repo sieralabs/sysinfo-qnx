@@ -12,9 +12,9 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#define PRINT_HEX(name, value) printf("%s=0x%lx\n", name, (unsigned long)(uint32_t)(value))
-#define PRINT_SIZE(name, type) printf("%s=%lu\n", name, (unsigned long)sizeof(type))
-#define PRINT_OFF(name, type, field) printf("%s=%lu\n", name, (unsigned long)offsetof(type, field))
+#define PRINT_HEX(name, value) printf("%s=0x%lx\n", #name, (unsigned long)(uint32_t)(value))
+#define PRINT_SIZE(name, type) printf("%s=%lu\n", #name, (unsigned long)sizeof(type))
+#define PRINT_OFF(name, type, field) printf("%s=%lu\n", #name, (unsigned long)offsetof(type, field))
 
 int main(void) {
     PRINT_HEX(PROC_SUBCMD_PROCFS, __PROC_SUBCMD_PROCFS);
