@@ -199,10 +199,10 @@ Then watch:
 Stop the demo process after recording:
 
 ```sh
-ssh "$QNX_SSH_TARGET" 'if test -f /data/tmp/qtop-demo/qnx-demo-busy.pid; then pid=$(cat /data/tmp/qtop-demo/qnx-demo-busy.pid); if kill -0 "$pid" 2>/dev/null; then kill "$pid"; fi; rm -f /data/tmp/qtop-demo/qnx-demo-busy.pid; fi'
+ssh "$QNX_SSH_TARGET" 'if test -f /data/tmp/qtop-demo/qnx-demo-busy.pid; then pid=$(cat /data/tmp/qtop-demo/qnx-demo-busy.pid); if pidin -p "$pid" arg 2>/dev/null | grep -q qnx-demo-busy; then kill "$pid"; fi; rm -f /data/tmp/qtop-demo/qnx-demo-busy.pid; fi'
 ```
 
-This stops the process ID recorded for the codelab instance rather than every process with the same name. If no process is running, the helper has already reached its runtime limit and exited.
+This stops the process ID recorded for the codelab instance after verifying that it still belongs to the helper. If no process is running, the helper has already reached its runtime limit and exited.
 
 
 ## 11. Truth-check the values
