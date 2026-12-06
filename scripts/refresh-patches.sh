@@ -8,8 +8,12 @@ DEST="$ROOT/build/sysinfo"
 [ -d "$DEST/.git" ] || { echo "run scripts/fetch-upstream.sh first" >&2; exit 1; }
 cd "$DEST"
 mkdir -p "$ROOT/patches"
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+TMP=$(mktemp -d "$ROOT/patches/.refresh.XXXXXX")
+BACKUP=$(mktemp -d "$ROOT/patches/.backup.XXXXXX")
+cleanup() {
+    rm -rf "$TMP" "$BACKUP"
+}
+trap cleanup EXIT
 /usr/bin/git format-patch --output-directory "$TMP" "$BASE..HEAD"
 shopt -s nullglob
 generated=("$TMP"/*.patch)
@@ -17,6 +21,13 @@ if ((${#generated[@]} == 0)); then
     echo "no commits found above $BASE; keeping existing patches" >&2
     exit 1
 fi
-rm -f "$ROOT/patches"/*.patch
-mv "$TMP"/*.patch "$ROOT/patches/"
+existing=("$ROOT/patches"/*.patch)
+if ((${#existing[@]})); then
+    mv "${existing[@]}" "$BACKUP/"
+fi
+if ! mv "$TMP"/*.patch "$ROOT/patches/"; then
+    mv "$BACKUP"/*.patch "$ROOT/patches/" 2>/dev/null || true
+    echo "failed to install refreshed patches; restored previous series" >&2
+    exit 1
+fi
 printf 'wrote %s patch file(s)\n' "${#generated[@]}"

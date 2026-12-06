@@ -39,4 +39,7 @@ jobs:
         run: scripts/test-asm2kv.sh
 
       - name: Validate shell syntax
-        run: bash -n qnx/mkimage.sh qnx/run-on-target.sh scripts/fetch-upstream.sh scripts/refresh-patches.sh scripts/test-on-target.sh scripts/record-evidence.sh
+        run: |
+          for script in qnx/mkimage.sh qnx/run-on-target.sh scripts/fetch-upstream.sh scripts/refresh-patches.sh scripts/test-on-target.sh scripts/record-evidence.sh; do
+            bash -n "$script"
+          done

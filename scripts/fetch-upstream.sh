@@ -13,6 +13,9 @@ if [ ! -d "$DEST/.git" ]; then
     git clone "$UPSTREAM" "$DEST"
 fi
 cd "$DEST"
+if [ -d .git/rebase-apply ]; then
+    git am --abort >/dev/null 2>&1 || rm -rf .git/rebase-apply
+fi
 git fetch --tags "$UPSTREAM" '+refs/heads/*:refs/remotes/upstream/*'
 git checkout --detach "$PINNED_SHA"
 git reset --hard "$PINNED_SHA"

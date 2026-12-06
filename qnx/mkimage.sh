@@ -6,6 +6,8 @@ ACTION="${1:-}"
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck disable=SC1090
 . "$SCRIPT_DIR/env.sh"
+mkdir -p "$(dirname -- "$QNX_VM_DIR")" 2>/dev/null || true
+QNX_VM_DIR=$(mkdir -p "$QNX_VM_DIR" 2>/dev/null && cd "$QNX_VM_DIR" && pwd -P)
 
 ARCH="${QNX_TARGET_ARCH:-x86_64}"
 SSH_KEY="${SSH_KEY:-${QNX_SSH_KEY:-$HOME/.ssh/id_ed25519}}"
@@ -16,25 +18,29 @@ fi
 
 
 pin_target_host_keys() {
-    local tmp="$QNX_SSH_KNOWN_HOSTS.tmp"
-    if [ -f "$QNX_SSH_KNOWN_HOSTS" ]; then
-        awk -v host="$QNX_TARGET_IP" '$1 != host' "$QNX_SSH_KNOWN_HOSTS" > "$tmp"
-    else
-        : > "$tmp"
-    fi
-    shopt -s nullglob
-    local keys=("$QNX_VM_DIR"/local/misc_files/ssh_host_*_key.pub)
-    if ((${#keys[@]} == 0)); then
-        rm -f "$tmp"
-        echo "mkqnximage did not generate SSH host keys under $QNX_VM_DIR/local/misc_files" >&2
-        return 1
-    fi
-    local key
-    for key in "${keys[@]}"; do
-        awk -v host="$QNX_TARGET_IP" '{print host " " $1 " " $2}' "$key" >> "$tmp"
-    done
-    chmod 600 "$tmp"
-    mv "$tmp" "$QNX_SSH_KNOWN_HOSTS"
+    local lock="$QNX_SSH_KNOWN_HOSTS.lock"
+    local tmp="$QNX_SSH_KNOWN_HOSTS.tmp.$$"
+    (
+        flock -x 9
+        if [ -f "$QNX_SSH_KNOWN_HOSTS" ]; then
+            awk -v host="$QNX_TARGET_IP" '$1 != host' "$QNX_SSH_KNOWN_HOSTS" > "$tmp"
+        else
+            : > "$tmp"
+        fi
+        shopt -s nullglob
+        local keys=("$QNX_VM_DIR"/local/misc_files/ssh_host_*_key.pub)
+        if ((${#keys[@]} == 0)); then
+            rm -f "$tmp"
+            echo "mkqnximage did not generate SSH host keys under $QNX_VM_DIR/local/misc_files" >&2
+            exit 1
+        fi
+        local key
+        for key in "${keys[@]}"; do
+            awk -v host="$QNX_TARGET_IP" '{print host " " $1 " " $2}' "$key" >> "$tmp"
+        done
+        chmod 600 "$tmp"
+        mv "$tmp" "$QNX_SSH_KNOWN_HOSTS"
+    ) 9>"$lock"
 }
 
 usage() {
