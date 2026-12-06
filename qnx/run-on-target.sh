@@ -32,10 +32,18 @@ remote_dquote() {
     printf '"%s"' "$escaped"
 }
 
+remote_squote() {
+    printf "'"
+    printf '%s' "$1" | sed "s/'/'\\\\''/g"
+    printf "'"
+}
+
 QNX_REMOTE_DIR_Q=$(remote_dquote "$QNX_REMOTE_DIR")
 REMOTE_DIR_Q=$(remote_dquote "$REMOTE_DIR")
 REMOTE_Q=$(remote_dquote "$REMOTE")
 OWNER_FILE_Q=$(remote_dquote "$OWNER_FILE")
+TRAP_BODY="test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER && rm -rf $REMOTE_DIR_Q"
+TRAP_BODY_Q=$(remote_squote "$TRAP_BODY")
 
 cleanup() {
     if ! ssh "${SSH_OPTS[@]}" "$TARGET" "test ! -d $REMOTE_DIR_Q || { test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER && rm -rf $REMOTE_DIR_Q; }" >/dev/null 2>&1; then
@@ -68,7 +76,7 @@ else
     ARGS=
 fi
 set +e
-ssh "${SSH_OPTS[@]}" "$TARGET" "chmod 700 $REMOTE_Q && { trap 'test x\$(cat $OWNER_FILE_Q 2>/dev/null) = x$OWNER && rm -rf $REMOTE_DIR_Q' EXIT; $REMOTE_Q$ARGS; }"
+ssh "${SSH_OPTS[@]}" "$TARGET" "chmod 700 $REMOTE_Q && { trap $TRAP_BODY_Q EXIT; $REMOTE_Q$ARGS; }"
 RC=$?
 set -e
 exit "$RC"
