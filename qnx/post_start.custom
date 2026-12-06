@@ -1,0 +1,6 @@
+#!/bin/sh
+# Optional demo hook: start one SCHED_FIFO CPU hog after the image boots.
+# mkqnximage copies this hook into images that explicitly enable custom post-start snippets.
+if [ -x /data/tmp/qnx-demo-busy ]; then
+    /data/tmp/qnx-demo-busy &
+fi

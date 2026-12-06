@@ -1,0 +1,752 @@
+From 4b4f3e192ca38f61e2af74608bab97c9b7e244e7 Mon Sep 17 00:00:00 2001
+From: 0xcuy <0xcuy@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 22:16:54 +0000
+Subject: [PATCH] qnx: add disks and networks backends
+
+---
+ src/unix/network_helper.rs |  16 +-
+ src/unix/qnx/disk.rs       | 325 +++++++++++++++++++++++++++++++++++--
+ src/unix/qnx/network.rs    | 274 ++++++++++++++++++++++++++++---
+ 3 files changed, 572 insertions(+), 43 deletions(-)
+
+diff --git a/src/unix/network_helper.rs b/src/unix/network_helper.rs
+index c36fd587..e855e717 100644
+--- a/src/unix/network_helper.rs
++++ b/src/unix/network_helper.rs
+@@ -95,6 +95,14 @@ impl InterfaceAddressHelper {
+             .unwrap_or(0)
+     }
+ 
++    pub(crate) fn ifaddrs(&self) -> Option<*const libc::ifaddrs> {
++        if self.ifap.is_null() {
++            None
++        } else {
++            Some(self.ifap.cast())
++        }
++    }
++
+     pub(crate) fn mac_addr(&self) -> Option<MacAddr> {
+         // Safety: We assume that addr is valid for the lifetime of this body, and is not mutated.
+         let addr_ref: &libc::ifaddrs = unsafe { &*self.ifap };
+@@ -128,7 +136,8 @@ impl<'a> Iterator for InterfaceAddressIterator<'a> {
+     target_os = "macos",
+     target_os = "freebsd",
+     target_os = "netbsd",
+-    target_os = "ios"
++    target_os = "ios",
++    target_os = "qnx"
+ ))]
+ impl From<&libc::sockaddr_dl> for MacAddr {
+     fn from(value: &libc::sockaddr_dl) -> Self {
+@@ -136,7 +145,7 @@ impl From<&libc::sockaddr_dl> for MacAddr {
+         // interface name length, NO trailing 0
+         let sdl_nlen = value.sdl_nlen as usize;
+         // make sure that it is never out of bound
+-        if sdl_nlen + 5 < 12 {
++        if sdl_nlen + 5 < sdl_data.len() {
+             MacAddr([
+                 sdl_data[sdl_nlen] as u8,
+                 sdl_data[sdl_nlen + 1] as u8,
+@@ -155,7 +164,8 @@ impl From<&libc::sockaddr_dl> for MacAddr {
+     target_os = "macos",
+     target_os = "freebsd",
+     target_os = "netbsd",
+-    target_os = "ios"
++    target_os = "ios",
++    target_os = "qnx"
+ ))]
+ unsafe fn parse_interface_address(ifap: &libc::ifaddrs) -> Option<MacAddr> {
+     let sock_addr = ifap.ifa_addr;
+diff --git a/src/unix/qnx/disk.rs b/src/unix/qnx/disk.rs
+index 82250065..f3030171 100644
+--- a/src/unix/qnx/disk.rs
++++ b/src/unix/qnx/disk.rs
+@@ -1,51 +1,76 @@
+ // Take a look at the license at the top of the repository in the LICENSE file.
+ 
+-use crate::{Disk, DiskKind, DiskRefreshKind, DiskUsage, Error};
++use std::collections::HashSet;
++use std::ffi::{OsStr, OsString};
++use std::os::unix::fs::MetadataExt;
++use std::path::{Path, PathBuf};
+ 
+-use std::{ffi::OsStr, path::Path};
++use super::utils::c_buf_to_os_string;
++use crate::{Disk, DiskKind, DiskRefreshKind, DiskUsage, Error};
+ 
++#[derive(Debug)]
+ pub(crate) struct DiskInner {
+-    #[cfg(test)]
+-    #[allow(dead_code)]
+-    pub(crate) file_system: std::ffi::OsString,
++    name: OsString,
++    c_mount_point: Vec<libc::c_char>,
++    device_id: Option<u64>,
++    mount_point: PathBuf,
++    total_space: u64,
++    available_space: u64,
++    pub(crate) file_system: OsString,
++    registration: Option<String>,
++    is_network: bool,
++    is_read_only: bool,
+ }
+ 
+ #[cfg(test)]
+ impl Default for DiskInner {
+     fn default() -> Self {
+         Self {
+-            file_system: std::ffi::OsString::new(),
++            name: OsString::new(),
++            c_mount_point: Vec::new(),
++            device_id: None,
++            mount_point: PathBuf::new(),
++            total_space: 0,
++            available_space: 0,
++            file_system: OsString::new(),
++            registration: None,
++            is_network: false,
++            is_read_only: false,
+         }
+     }
+ }
+ 
+ impl DiskInner {
+     pub(crate) fn kind(&self) -> DiskKind {
+-        DiskKind::Unknown(-1)
++        if self.is_network {
++            DiskKind::Network
++        } else {
++            DiskKind::Unknown(-1)
++        }
+     }
+ 
+     pub(crate) fn name(&self) -> &OsStr {
+-        OsStr::new("")
++        &self.name
+     }
+ 
+     pub(crate) fn id(&self) -> Option<u64> {
+-        None
++        self.device_id
+     }
+ 
+     pub(crate) fn file_system(&self) -> &OsStr {
+-        Default::default()
++        &self.file_system
+     }
+ 
+     pub(crate) fn mount_point(&self) -> &Path {
+-        Path::new("")
++        &self.mount_point
+     }
+ 
+     pub(crate) fn total_space(&self) -> u64 {
+-        0
++        self.total_space
+     }
+ 
+     pub(crate) fn available_space(&self) -> u64 {
+-        0
++        self.available_space
+     }
+ 
+     pub(crate) fn is_removable(&self) -> bool {
+@@ -53,10 +78,15 @@ impl DiskInner {
+     }
+ 
+     pub(crate) fn is_read_only(&self) -> bool {
+-        false
++        self.is_read_only
+     }
+ 
+-    pub(crate) fn refresh_specifics(&mut self, _refreshes: DiskRefreshKind) -> bool {
++    pub(crate) fn refresh_specifics(&mut self, refresh_kind: DiskRefreshKind) -> bool {
++        if refresh_kind.storage() {
++            unsafe {
++                refresh_storage(self);
++            }
++        }
+         true
+     }
+ 
+@@ -67,14 +97,64 @@ impl DiskInner {
+ 
+ impl crate::unix::DisksInner {
+     pub(crate) fn new() -> Result<Self, Error> {
+-        Ok(Self { disks: Vec::new() })
++        Ok(Self {
++            disks: Vec::with_capacity(4),
++        })
+     }
+ 
+     pub(crate) fn refresh_specifics(
+         &mut self,
+-        _remove_not_listed_disks: bool,
+-        _refreshes: DiskRefreshKind,
++        remove_not_listed_disks: bool,
++        refresh_kind: DiskRefreshKind,
+     ) {
++        let mount_entries = discover_mount_entries();
++        let mut seen = HashSet::new();
++
++        for mount_entry in mount_entries {
++            let network_classification = mount_entry.network_classification();
++            // Unlike statvfs(2), this classification uses only procfs and the
++            // resource-manager owner PID, so excluded or unidentified mounts
++            // are never touched and cannot block on an unreachable server.
++            if network_classification != NetworkClassification::Local && !refresh_kind.network() {
++                continue;
++            }
++            let is_network = network_classification == NetworkClassification::Network;
++            let mount_point = mount_entry.path;
++            seen.insert(mount_point.clone());
++            if let Some(position) = self
++                .disks
++                .iter()
++                .position(|disk| disk.inner.mount_point == mount_point)
++            {
++                let unchanged = self.disks[position].inner.registration == mount_entry.registration
++                    && self.disks[position].inner.is_network == is_network;
++                if unchanged {
++                    self.disks[position].inner.refresh_specifics(refresh_kind);
++                } else {
++                    self.disks.remove(position);
++                    if let Some(disk) = new_disk(
++                        mount_point,
++                        mount_entry.registration,
++                        is_network,
++                        refresh_kind,
++                    ) {
++                        self.disks.push(disk);
++                    }
++                }
++            } else if let Some(disk) = new_disk(
++                mount_point,
++                mount_entry.registration,
++                is_network,
++                refresh_kind,
++            ) {
++                self.disks.push(disk);
++            }
++        }
++
++        if remove_not_listed_disks {
++            self.disks
++                .retain(|disk| seen.contains(&disk.inner.mount_point));
++        }
+     }
+ 
+     pub(crate) fn list(&self) -> &[Disk] {
+@@ -85,3 +165,212 @@ impl crate::unix::DisksInner {
+         &mut self.disks
+     }
+ }
++
++fn os_to_c_chars(value: &OsStr) -> Vec<libc::c_char> {
++    use std::os::unix::ffi::OsStrExt;
++
++    value
++        .as_bytes()
++        .iter()
++        .map(|byte| *byte as libc::c_char)
++        .chain(std::iter::once(0))
++        .collect()
++}
++
++fn new_disk(
++    mount_point: PathBuf,
++    registration: Option<String>,
++    is_network: bool,
++    refresh_kind: DiskRefreshKind,
++) -> Option<Disk> {
++    let c_mount_point = os_to_c_chars(mount_point.as_os_str());
++    // QNX has no mount table carrying filesystem type strings. A statvfs probe
++    // is therefore the only local type/validity check available to the backend.
++    // Network mounts were already classified and filtered before this point.
++    let probe = unsafe { statvfs_mount(&c_mount_point) }?;
++    let metadata = std::fs::metadata(&mount_point).ok();
++    let mut inner = DiskInner {
++        name: mount_point.as_os_str().to_os_string(),
++        c_mount_point,
++        device_id: metadata.map(|metadata| metadata.dev()),
++        mount_point,
++        total_space: 0,
++        available_space: 0,
++        file_system: c_buf_to_os_string(&probe.f_basetype),
++        registration,
++        is_network,
++        is_read_only: false,
++    };
++    if refresh_kind.storage() {
++        unsafe {
++            refresh_storage(&mut inner);
++        }
++    }
++    Some(Disk { inner })
++}
++
++unsafe fn statvfs_mount(c_mount_point: &[libc::c_char]) -> Option<libc::statvfs> {
++    let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
++    if unsafe { libc::statvfs(c_mount_point.as_ptr(), &mut vfs) } != 0 {
++        sysinfo_debug!("statvfs failed for a QNX mount point");
++        None
++    } else {
++        Some(vfs)
++    }
++}
++
++unsafe fn refresh_storage(disk: &mut DiskInner) {
++    let Some(vfs) = (unsafe { statvfs_mount(&disk.c_mount_point) }) else {
++        return;
++    };
++    let fragment_size = if vfs.f_frsize != 0 {
++        vfs.f_frsize as u64
++    } else {
++        vfs.f_bsize as u64
++    };
++    disk.total_space = vfs.f_blocks.saturating_mul(fragment_size);
++    disk.available_space = vfs.f_bavail.saturating_mul(fragment_size);
++    disk.file_system = c_buf_to_os_string(&vfs.f_basetype);
++    disk.is_read_only = (vfs.f_flag & libc::ST_RDONLY) != 0;
++}
++
++struct MountEntry {
++    path: PathBuf,
++    owner_pids: Vec<i32>,
++    registration: Option<String>,
++}
++
++#[derive(Clone, Copy, Eq, PartialEq)]
++enum NetworkClassification {
++    Local,
++    Network,
++    Unknown,
++}
++
++impl MountEntry {
++    fn network_classification(&self) -> NetworkClassification {
++        // Pathname resolution uses the first registration. A network standby
++        // behind a local filesystem must not hide that local filesystem.
++        self.owner_pids
++            .first()
++            .map_or(NetworkClassification::Unknown, |pid| {
++                process_network_classification(*pid)
++            })
++    }
++}
++
++fn discover_mount_entries() -> Vec<MountEntry> {
++    let mut out = vec![MountEntry {
++        path: PathBuf::from("/"),
++        owner_pids: Vec::new(),
++        registration: None,
++    }];
++    scan_proc_mount(Path::new("/proc/mount"), PathBuf::from("/"), &mut out, 0);
++    out.sort_by(|a, b| a.path.cmp(&b.path));
++    out.dedup_by(|a, b| a.path == b.path);
++    out
++}
++
++fn scan_proc_mount(dir: &Path, mount: PathBuf, out: &mut Vec<MountEntry>, depth: usize) {
++    let Ok(entries) = std::fs::read_dir(dir) else {
++        return;
++    };
++    let entries = entries.flatten().collect::<Vec<_>>();
++
++    // In QNX's /proc/mount tree, comma-separated numeric entries are the
++    // resource-manager registrations for the pathname represented by their
++    // parent directory. Named entries only form the path hierarchy; they are
++    // mount points themselves when they contain at least one numeric child.
++    let mut owner_pids = Vec::new();
++    let mut registrations = Vec::new();
++    for entry in &entries {
++        let bytes = entry.file_name().as_encoded_bytes().to_vec();
++        if let Some(owner) = numeric_mount_owner(&bytes) {
++            owner_pids.push(owner);
++            registrations.push(String::from_utf8_lossy(&bytes).into_owned());
++        }
++    }
++    if !owner_pids.is_empty() && mount != Path::new("/proc") {
++        let entry = MountEntry {
++            path: mount.clone(),
++            owner_pids,
++            registration: registrations.first().cloned(),
++        };
++        if mount == Path::new("/") {
++            out[0] = entry;
++        } else {
++            out.push(entry);
++        }
++    }
++
++    for entry in entries {
++        let name = entry.file_name();
++        let bytes = name.as_encoded_bytes();
++        if bytes.is_empty() || numeric_mount_owner(bytes).is_some() {
++            continue;
++        }
++        let is_dir = entry
++            .file_type()
++            .map(|file_type| file_type.is_dir())
++            .unwrap_or(false);
++        if !is_dir {
++            continue;
++        }
++        let child_mount = if mount.as_os_str() == "/" {
++            PathBuf::from("/").join(&name)
++        } else {
++            mount.join(&name)
++        };
++        scan_proc_mount(&entry.path(), child_mount, out, depth + 1);
++    }
++}
++
++fn numeric_mount_owner(bytes: &[u8]) -> Option<i32> {
++    let text = std::str::from_utf8(bytes).ok()?;
++    let mut parts = text.split(',');
++    let values = [
++        parts.next()?.parse::<i64>().ok()?,
++        parts.next()?.parse::<i64>().ok()?,
++        parts.next()?.parse::<i64>().ok()?,
++        parts.next()?.parse::<i64>().ok()?,
++        parts.next()?.parse::<i64>().ok()?,
++    ];
++    if parts.next().is_some() {
++        return None;
++    }
++    i32::try_from(values[1]).ok()
++}
++
++fn process_network_classification(pid: i32) -> NetworkClassification {
++    let mut saw_identity = false;
++    let mut commands = Vec::new();
++    // QNX exposes exefile as a procfs file containing the executable path,
++    // not as a symbolic link.
++    if let Ok(exe) = std::fs::read(format!("/proc/{pid}/exefile")) {
++        let exe = exe.split(|byte| *byte == 0).next().unwrap_or_default();
++        if !exe.is_empty() {
++            saw_identity = true;
++            commands.push(String::from_utf8_lossy(exe).to_ascii_lowercase());
++        }
++    }
++    if let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) {
++        let command = cmdline.split(|byte| *byte == 0).next().unwrap_or_default();
++        if !command.is_empty() {
++            saw_identity = true;
++            commands.push(String::from_utf8_lossy(command).to_ascii_lowercase());
++        }
++    }
++    if !saw_identity {
++        // A mount whose owner cannot be identified may be a network filesystem.
++        // Excluding it is safer than touching a possibly unreachable server,
++        // but it must not be reported as a confirmed network disk.
++        return NetworkClassification::Unknown;
++    }
++    if commands.iter().any(|command| {
++        command.contains("fs-nfs") || command.contains("fs-cifs") || command.contains("smb")
++    }) {
++        NetworkClassification::Network
++    } else {
++        NetworkClassification::Local
++    }
++}
+diff --git a/src/unix/qnx/network.rs b/src/unix/qnx/network.rs
+index f042087b..7f1aa4b6 100644
+--- a/src/unix/qnx/network.rs
++++ b/src/unix/qnx/network.rs
+@@ -1,9 +1,14 @@
+ // Take a look at the license at the top of the repository in the LICENSE file.
+ 
++use std::collections::{HashMap, hash_map};
++use std::ffi::OsString;
++
++use super::ffi::{IfDataOffsets, read_u32_at, read_u64_at};
++use crate::network::refresh_networks_addresses;
++use crate::unix::network_helper::InterfaceAddress;
+ use crate::{Error, InterfaceOperationalState, IpNetwork, MacAddr, NetworkData};
+ 
+-use std::collections::HashMap;
+-use std::ffi::OsString;
++const LINK_STATE_UP: u8 = 2;
+ 
+ pub(crate) struct NetworksInner {
+     pub(crate) interfaces: HashMap<OsString, NetworkData>,
+@@ -20,30 +25,255 @@ impl NetworksInner {
+         &self.interfaces
+     }
+ 
+-    pub(crate) fn refresh(&mut self, _remove_not_listed_interfaces: bool) {}
++    pub(crate) fn refresh(&mut self, remove_not_listed_interfaces: bool) {
++        let enumerated = unsafe { self.refresh_interfaces(true) };
++        if !enumerated {
++            return;
++        }
++        if remove_not_listed_interfaces {
++            self.interfaces.retain(|_, interface| {
++                if !interface.inner.updated {
++                    return false;
++                }
++                interface.inner.updated = false;
++                true
++            });
++        } else {
++            for interface in self.interfaces.values_mut() {
++                interface.inner.updated = false;
++            }
++        }
++        // refresh_networks_addresses only writes interfaces for which it finds
++        // at least one address. Clear first so an interface whose last address
++        // was removed does not keep reporting the stale value.
++        for interface in self.interfaces.values_mut() {
++            interface.inner.ip_networks.clear();
++        }
++        refresh_networks_addresses(&mut self.interfaces);
++    }
++
++    unsafe fn refresh_interfaces(&mut self, refresh_all: bool) -> bool {
++        let Some(entries) = InterfaceAddress::new() else {
++            return false;
++        };
++        if refresh_all {
++            for interface in self.interfaces.values_mut() {
++                interface.inner.updated = false;
++            }
++        }
++
++        for entry in entries.iter() {
++            let Some(name) = entry.name() else {
++                continue;
++            };
++            let Some(ifaddrs) = entry.ifaddrs() else {
++                continue;
++            };
++            if unsafe { (*ifaddrs).ifa_addr.is_null() }
++                || unsafe { (*(*ifaddrs).ifa_addr).sa_family as libc::c_int } != libc::AF_LINK
++            {
++                continue;
++            }
++            let data = unsafe { (*ifaddrs).ifa_data.cast::<u8>() };
++            if data.is_null() {
++                continue;
++            }
++
++            let counters = unsafe { IfDataCounters::read(data) };
++            let flags = unsafe { (*ifaddrs).ifa_flags as libc::c_int };
++            let operational_state = operational_state(flags, counters.link_state);
++
++            match self.interfaces.entry(name) {
++                hash_map::Entry::Occupied(mut entry) => {
++                    let interface = &mut entry.get_mut().inner;
++                    interface.update(counters, operational_state);
++                }
++                hash_map::Entry::Vacant(entry) => {
++                    if !refresh_all {
++                        continue;
++                    }
++                    entry.insert(NetworkData {
++                        inner: NetworkDataInner::new(counters, operational_state),
++                    });
++                }
++            }
++        }
++        true
++    }
++}
++
++fn operational_state(flags: libc::c_int, link_state: u8) -> InterfaceOperationalState {
++    if (flags & libc::IFF_RUNNING) == 0 {
++        InterfaceOperationalState::Down
++    } else if link_state == LINK_STATE_UP {
++        InterfaceOperationalState::Up
++    } else {
++        InterfaceOperationalState::Dormant
++    }
++}
++
++struct IfDataCounters {
++    ibytes: u64,
++    obytes: u64,
++    ipackets: u64,
++    opackets: u64,
++    ierrors: u64,
++    oerrors: u64,
++    mtu: u64,
++    link_speed: Option<u64>,
++    link_state: u8,
+ }
+ 
+-pub(crate) struct NetworkDataInner;
++impl IfDataCounters {
++    unsafe fn read(data: *const u8) -> Self {
++        let baudrate = unsafe { read_u64_at(data, IfDataOffsets::BAUDRATE) };
++        Self {
++            ibytes: unsafe { read_u64_at(data, IfDataOffsets::IBYTES) },
++            obytes: unsafe { read_u64_at(data, IfDataOffsets::OBYTES) },
++            ipackets: unsafe { read_u64_at(data, IfDataOffsets::IPACKETS) },
++            opackets: unsafe { read_u64_at(data, IfDataOffsets::OPACKETS) },
++            ierrors: unsafe { read_u64_at(data, IfDataOffsets::IERRORS) },
++            oerrors: unsafe { read_u64_at(data, IfDataOffsets::OERRORS) },
++            mtu: unsafe { read_u32_at(data, IfDataOffsets::MTU) } as u64,
++            link_speed: (baudrate != 0).then_some(baudrate),
++            link_state: unsafe { data.add(IfDataOffsets::LINK_STATE).read() },
++        }
++    }
++}
++
++pub(crate) struct NetworkDataInner {
++    ifi_ibytes: u64,
++    old_ifi_ibytes: u64,
++    ifi_obytes: u64,
++    old_ifi_obytes: u64,
++    ifi_ipackets: u64,
++    old_ifi_ipackets: u64,
++    ifi_opackets: u64,
++    old_ifi_opackets: u64,
++    ifi_ierrors: u64,
++    old_ifi_ierrors: u64,
++    ifi_oerrors: u64,
++    old_ifi_oerrors: u64,
++    pub(crate) updated: bool,
++    pub(crate) mac_addr: MacAddr,
++    pub(crate) ip_networks: Vec<IpNetwork>,
++    mtu: u64,
++    link_speed: Option<u64>,
++    operational_state: InterfaceOperationalState,
++}
+ 
+ impl NetworkDataInner {
+-    pub(crate) fn received(&self) -> u64 { 0 }
+-    pub(crate) fn total_received(&self) -> u64 { 0 }
+-    pub(crate) fn transmitted(&self) -> u64 { 0 }
+-    pub(crate) fn total_transmitted(&self) -> u64 { 0 }
+-    pub(crate) fn packets_received(&self) -> u64 { 0 }
+-    pub(crate) fn total_packets_received(&self) -> u64 { 0 }
+-    pub(crate) fn packets_transmitted(&self) -> u64 { 0 }
+-    pub(crate) fn total_packets_transmitted(&self) -> u64 { 0 }
+-    pub(crate) fn errors_on_received(&self) -> u64 { 0 }
+-    pub(crate) fn total_errors_on_received(&self) -> u64 { 0 }
+-    pub(crate) fn errors_on_transmitted(&self) -> u64 { 0 }
+-    pub(crate) fn total_errors_on_transmitted(&self) -> u64 { 0 }
+-    pub(crate) fn mac_address(&self) -> MacAddr { MacAddr::UNSPECIFIED }
+-    pub(crate) fn ip_networks(&self) -> &[IpNetwork] { &[] }
+-    pub(crate) fn mtu(&self) -> u64 { 0 }
+-    pub(crate) fn transmit_link_speed(&self) -> Option<u64> { None }
+-    pub(crate) fn receive_link_speed(&self) -> Option<u64> { None }
++    fn new(counters: IfDataCounters, operational_state: InterfaceOperationalState) -> Self {
++        Self {
++            ifi_ibytes: counters.ibytes,
++            old_ifi_ibytes: 0,
++            ifi_obytes: counters.obytes,
++            old_ifi_obytes: 0,
++            ifi_ipackets: counters.ipackets,
++            old_ifi_ipackets: 0,
++            ifi_opackets: counters.opackets,
++            old_ifi_opackets: 0,
++            ifi_ierrors: counters.ierrors,
++            old_ifi_ierrors: 0,
++            ifi_oerrors: counters.oerrors,
++            old_ifi_oerrors: 0,
++            updated: true,
++            mac_addr: MacAddr::UNSPECIFIED,
++            ip_networks: Vec::new(),
++            mtu: counters.mtu,
++            link_speed: counters.link_speed,
++            operational_state,
++        }
++    }
++
++    fn update(&mut self, counters: IfDataCounters, operational_state: InterfaceOperationalState) {
++        self.old_ifi_ibytes = self.ifi_ibytes;
++        self.old_ifi_obytes = self.ifi_obytes;
++        self.old_ifi_ipackets = self.ifi_ipackets;
++        self.old_ifi_opackets = self.ifi_opackets;
++        self.old_ifi_ierrors = self.ifi_ierrors;
++        self.old_ifi_oerrors = self.ifi_oerrors;
++        self.ifi_ibytes = counters.ibytes;
++        self.ifi_obytes = counters.obytes;
++        self.ifi_ipackets = counters.ipackets;
++        self.ifi_opackets = counters.opackets;
++        self.ifi_ierrors = counters.ierrors;
++        self.ifi_oerrors = counters.oerrors;
++        self.mtu = counters.mtu;
++        self.link_speed = counters.link_speed;
++        self.operational_state = operational_state;
++        self.updated = true;
++    }
++
++    pub(crate) fn received(&self) -> u64 {
++        self.ifi_ibytes.saturating_sub(self.old_ifi_ibytes)
++    }
++
++    pub(crate) fn total_received(&self) -> u64 {
++        self.ifi_ibytes
++    }
++
++    pub(crate) fn transmitted(&self) -> u64 {
++        self.ifi_obytes.saturating_sub(self.old_ifi_obytes)
++    }
++
++    pub(crate) fn total_transmitted(&self) -> u64 {
++        self.ifi_obytes
++    }
++
++    pub(crate) fn packets_received(&self) -> u64 {
++        self.ifi_ipackets.saturating_sub(self.old_ifi_ipackets)
++    }
++
++    pub(crate) fn total_packets_received(&self) -> u64 {
++        self.ifi_ipackets
++    }
++
++    pub(crate) fn packets_transmitted(&self) -> u64 {
++        self.ifi_opackets.saturating_sub(self.old_ifi_opackets)
++    }
++
++    pub(crate) fn total_packets_transmitted(&self) -> u64 {
++        self.ifi_opackets
++    }
++
++    pub(crate) fn errors_on_received(&self) -> u64 {
++        self.ifi_ierrors.saturating_sub(self.old_ifi_ierrors)
++    }
++
++    pub(crate) fn total_errors_on_received(&self) -> u64 {
++        self.ifi_ierrors
++    }
++
++    pub(crate) fn errors_on_transmitted(&self) -> u64 {
++        self.ifi_oerrors.saturating_sub(self.old_ifi_oerrors)
++    }
++
++    pub(crate) fn total_errors_on_transmitted(&self) -> u64 {
++        self.ifi_oerrors
++    }
++
++    pub(crate) fn mac_address(&self) -> MacAddr {
++        self.mac_addr
++    }
++
++    pub(crate) fn ip_networks(&self) -> &[IpNetwork] {
++        &self.ip_networks
++    }
++
++    pub(crate) fn mtu(&self) -> u64 {
++        self.mtu
++    }
++
++    pub(crate) fn transmit_link_speed(&self) -> Option<u64> {
++        self.link_speed
++    }
++
++    pub(crate) fn receive_link_speed(&self) -> Option<u64> {
++        self.link_speed
++    }
++
+     pub(crate) fn operational_state(&self) -> InterfaceOperationalState {
+-        InterfaceOperationalState::Other
++        self.operational_state
+     }
+ }
+-- 
+2.56.1
+
