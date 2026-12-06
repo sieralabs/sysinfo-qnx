@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
-# cargo runner: scp the binary to /data/tmp on the QEMU target, ssh run it, propagate the exit code.
+# cargo runner: scp the binary to a private per-run directory on the QEMU
+# target, ssh run it, propagate the exit code, and clean up the directory.
 # Usage (from .cargo/config.toml runner): run-on-target.sh <binary> [args...]
 set -euo pipefail
 BIN="$1"
 shift
 NAME=$(basename "$BIN")
-REMOTE="/data/tmp/$NAME"
+TOKEN=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+REMOTE_DIR="/data/tmp/sysinfo-runner-$TOKEN"
+REMOTE="$REMOTE_DIR/$NAME"
+
+ssh -q "${QNX_SSH_TARGET}" "mkdir -m 700 '$REMOTE_DIR'"
 scp -q "$BIN" "${QNX_SSH_TARGET}:$REMOTE"
 if [ "$#" -gt 0 ]; then
     printf -v ARGS ' %q' "$@"
 else
     ARGS=
 fi
-ssh -q "${QNX_SSH_TARGET}" "'$REMOTE'$ARGS"
+set +e
+ssh -q "${QNX_SSH_TARGET}" "chmod 700 '$REMOTE' && '$REMOTE'$ARGS"
+RC=$?
+set -e
+ssh -q "${QNX_SSH_TARGET}" "rm -rf '$REMOTE_DIR'" >/dev/null 2>&1 || true
+exit "$RC"
