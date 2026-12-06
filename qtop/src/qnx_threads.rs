@@ -192,7 +192,7 @@ mod qnx {
             .and_then(|name| threads.iter().position(|thread| thread.name == name));
         if let Some(index) = preferred_index.filter(|index| *index >= limit) {
             let preferred = threads.remove(index);
-            threads.truncate(limit - 1);
+            threads.truncate(limit);
             threads.push(preferred);
         } else {
             threads.truncate(limit);
