@@ -1,19 +1,19 @@
-From 91c1124c82a6292c30b7e228a29f877dbbd0cfa9 Mon Sep 17 00:00:00 2001
+From b041e67586b18f606c624058f1d5d19c85afcc4e Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 07:04:25 +0000
 Subject: [PATCH] qnx: add process backend
 
 Implement process enumeration and refresh through /proc ctl devctl commands, executable and command-line readers, vmstat memory parsing, CPU deltas, process status mapping, process-local thread IDs, signal delivery, and QNX process tests.
 ---
- src/common/system.rs    |  12 +-
+ src/common/system.rs    |  17 +-
  src/unix/qnx/process.rs | 622 ++++++++++++++++++++++++++++++++++++++--
- tests/process.rs        |  19 +-
- tests/qnx_process.rs    | 175 +++++++++++
- 4 files changed, 786 insertions(+), 42 deletions(-)
+ tests/process.rs        |  24 +-
+ tests/qnx_process.rs    | 178 ++++++++++++
+ 4 files changed, 799 insertions(+), 42 deletions(-)
  create mode 100644 tests/qnx_process.rs
 
 diff --git a/src/common/system.rs b/src/common/system.rs
-index 7807ed83..5a75f94f 100644
+index a2b18e13..702305b3 100644
 --- a/src/common/system.rs
 +++ b/src/common/system.rs
 @@ -2225,7 +2225,11 @@ impl Process {
@@ -40,12 +40,17 @@ index 7807ed83..5a75f94f 100644
      ///         }
      ///     }
      /// }
-@@ -2246,7 +2248,7 @@ impl Process {
+@@ -2246,7 +2248,12 @@ impl Process {
      pub fn tasks(&self) -> Option<&HashSet<Pid>> {
          cfg_select! {
              all(
 -                any(target_os = "linux", target_os = "android"),
-+                any(target_os = "linux", target_os = "android", target_os = "nto"),
++                any(
++                    target_os = "linux",
++                    target_os = "android",
++                    target_os = "nto",
++                    target_os = "qnx"
++                ),
                  not(feature = "unknown-ci")
              ) => {
                  self.inner.tasks.as_ref()
@@ -779,7 +784,7 @@ index e4fc1f05..c362b14d 100644
      }
  }
 diff --git a/tests/process.rs b/tests/process.rs
-index 4c82f582..8d333c8c 100644
+index 4c82f582..e847c15c 100644
 --- a/tests/process.rs
 +++ b/tests/process.rs
 @@ -27,7 +27,7 @@ macro_rules! start_proc {
@@ -787,7 +792,7 @@ index 4c82f582..8d333c8c 100644
  #[test]
  fn test_cwd() {
 -    if cfg!(feature = "apple-sandbox") {
-+    if cfg!(feature = "apple-sandbox") || cfg!(target_os = "nto") {
++    if cfg!(feature = "apple-sandbox") || cfg!(any(target_os = "nto", target_os = "qnx")) {
          return;
      }
  
@@ -796,7 +801,7 @@ index 4c82f582..8d333c8c 100644
  #[allow(clippy::zombie_processes)]
  fn test_environ() {
 -    if cfg!(feature = "apple-sandbox") {
-+    if cfg!(feature = "apple-sandbox") || cfg!(target_os = "nto") {
++    if cfg!(feature = "apple-sandbox") || cfg!(any(target_os = "nto", target_os = "qnx")) {
          return;
      }
      let Ok(mut s) = System::new() else { return };
@@ -805,16 +810,16 @@ index 4c82f582..8d333c8c 100644
      use sysinfo::get_current_pid;
  
 -    if cfg!(feature = "apple-sandbox") {
-+    if cfg!(feature = "apple-sandbox") || cfg!(target_os = "nto") {
++    if cfg!(feature = "apple-sandbox") || cfg!(any(target_os = "nto", target_os = "qnx")) {
          return;
      }
      if std::env::var("FREEBSD_CI").is_ok() || std::env::var("NETBSD_CI").is_ok() {
-@@ -872,17 +872,22 @@ fn test_process_specific_refresh() {
+@@ -872,17 +872,23 @@ fn test_process_specific_refresh() {
      check_empty(&s, pid);
  
      update_specific_and_check!(memory);
 -    update_specific_and_check!(environ, with_environ, .len(), 0);
-+    if !cfg!(target_os = "nto") {
++    if !cfg!(any(target_os = "nto", target_os = "qnx")) {
 +        update_specific_and_check!(environ, with_environ, .len(), 0);
 +    }
      update_specific_and_check!(cmd, with_cmd, .len(), 0);
@@ -822,45 +827,53 @@ index 4c82f582..8d333c8c 100644
          target_os = "macos",
          target_os = "ios",
 +        target_os = "nto",
++        target_os = "qnx",
          feature = "apple-sandbox",
      )) {
          update_specific_and_check!(root, with_root, , None);
      }
      update_specific_and_check!(exe, with_exe, , None);
 -    update_specific_and_check!(cwd, with_cwd, , None);
-+    if !cfg!(target_os = "nto") {
++    if !cfg!(any(target_os = "nto", target_os = "qnx")) {
 +        update_specific_and_check!(cwd, with_cwd, , None);
 +    }
  }
  
  #[test]
-@@ -1165,7 +1170,7 @@ fn test_tasks() {
+@@ -1165,7 +1171,7 @@ fn test_tasks() {
  
  #[test]
  fn open_files() {
 -    if cfg!(feature = "apple-sandbox") {
-+    if cfg!(feature = "apple-sandbox") || cfg!(target_os = "nto") {
++    if cfg!(feature = "apple-sandbox") || cfg!(any(target_os = "nto", target_os = "qnx")) {
          return;
      }
      let Ok(pid) = sysinfo::get_current_pid() else {
-@@ -1208,7 +1213,7 @@ fn test_wait() {
+@@ -1208,7 +1214,11 @@ fn test_wait() {
      s2.refresh_processes_specifics(ProcessesToUpdate::All, false, ProcessRefreshKind::nothing());
      assert!(s2.process(pid).is_none());
      // And we check that waiting for it will return `None`.
 -    if cfg!(target_os = "linux") {
-+    if cfg!(any(target_os = "linux", target_os = "nto")) {
++    if cfg!(any(
++        target_os = "linux",
++        target_os = "nto",
++        target_os = "qnx"
++    )) {
          assert_eq!(s.process(pid).unwrap().wait(), None);
      } else {
          // On windows we can get the exit status as long as we have a handle.
 diff --git a/tests/qnx_process.rs b/tests/qnx_process.rs
 new file mode 100644
-index 00000000..75eb4cf8
+index 00000000..0c40f818
 --- /dev/null
 +++ b/tests/qnx_process.rs
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,178 @@
 +// Take a look at the license at the top of the repository in the LICENSE file.
 +
-+#![cfg(all(feature = "system", target_os = "nto"))]
++#![cfg(all(
++    feature = "system",
++    any(target_os = "nto", target_os = "qnx")
++))]
 +
 +use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 +

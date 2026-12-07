@@ -1,4 +1,4 @@
-From f8fd3329225b422e5233c9112f2e6673a7eed6ca Mon Sep 17 00:00:00 2001
+From a53bec14c4849c034aac1eb7b3ca7f6a5c9e0e41 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:36:08 +0000
 Subject: [PATCH] qnx: add system memory and CPU backends
@@ -9,7 +9,7 @@ Subject: [PATCH] qnx: add system memory and CPU backends
  2 files changed, 418 insertions(+), 82 deletions(-)
 
 diff --git a/src/unix/qnx/cpu.rs b/src/unix/qnx/cpu.rs
-index 9ef70f6..ca4c357 100644
+index 9ef70f6f..a1952967 100644
 --- a/src/unix/qnx/cpu.rs
 +++ b/src/unix/qnx/cpu.rs
 @@ -1,25 +1,237 @@
@@ -205,7 +205,7 @@ index 9ef70f6..ca4c357 100644
 +
 +fn cpu_vendor_id() -> String {
 +    #[cfg(target_arch = "x86_64")]
-+    unsafe {
++    {
 +        let result = core::arch::x86_64::__cpuid(0);
 +        let mut bytes = Vec::with_capacity(12);
 +        bytes.extend_from_slice(&result.ebx.to_ne_bytes());
@@ -257,7 +257,7 @@ index 9ef70f6..ca4c357 100644
      }
  }
 diff --git a/src/unix/qnx/system.rs b/src/unix/qnx/system.rs
-index cf8b038..dd447da 100644
+index cf8b0386..dd447dae 100644
 --- a/src/unix/qnx/system.rs
 +++ b/src/unix/qnx/system.rs
 @@ -6,8 +6,16 @@ use crate::{
