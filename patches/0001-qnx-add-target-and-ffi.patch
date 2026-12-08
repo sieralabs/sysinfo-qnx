@@ -1,12 +1,13 @@
-From f4bf8e468cbeb3fc5ee23e0c8c48e01406656ef4 Mon Sep 17 00:00:00 2001
+From b762f7d83f797058f54d03e163e41d9821e466f5 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:16:16 +0000
 Subject: [PATCH] qnx: add target wiring, FFI, and backend shell
 
 ---
- src/common/mod.rs                |   1 +
- src/common/system.rs             |   2 +
- src/lib.rs                       |   2 +-
+ Cargo.toml                       |   5 +
+ src/common/mod.rs                |   2 +
+ src/common/system.rs             |   4 +
+ src/lib.rs                       |   3 +-
  src/macros.rs                    |   2 +
  src/unix/mod.rs                  |  13 +-
  src/unix/qnx/component.rs        |  53 +++++
@@ -23,7 +24,7 @@ Subject: [PATCH] qnx: add target wiring, FFI, and backend shell
  src/unix/qnx/tests/qnx_live.rs   | 129 ++++++++++
  src/unix/qnx/utils.rs            |  50 ++++
  src/unix/utils.rs                |   1 +
- 19 files changed, 1417 insertions(+), 3 deletions(-)
+ 20 files changed, 1426 insertions(+), 3 deletions(-)
  create mode 100644 src/unix/qnx/component.rs
  create mode 100644 src/unix/qnx/cpu.rs
  create mode 100644 src/unix/qnx/disk.rs
@@ -38,60 +39,80 @@ Subject: [PATCH] qnx: add target wiring, FFI, and backend shell
  create mode 100644 src/unix/qnx/tests/qnx_live.rs
  create mode 100644 src/unix/qnx/utils.rs
 
+diff --git a/Cargo.toml b/Cargo.toml
+index 7fc20aa3..e467aa68 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -10,6 +10,11 @@ exclude = ["/test-unknown"]
+ keywords = ["system-information", "disk", "process", "network", "cpu"]
+ edition = "2024"
+ 
++[lints.rust]
++unexpected_cfgs = { level = "warn", check-cfg = [
++    'cfg(target_os, values("nto", "qnx"))',
++] }
++
+ [lib]
+ name = "sysinfo"
+ 
 diff --git a/src/common/mod.rs b/src/common/mod.rs
-index 70bcfd92..e228ddda 100644
+index 70bcfd92..ae5a00f5 100644
 --- a/src/common/mod.rs
 +++ b/src/common/mod.rs
-@@ -130,6 +130,7 @@ cfg_select! {
+@@ -130,6 +130,8 @@ cfg_select! {
              target_os = "android",
              target_os = "macos",
              target_os = "ios",
++            target_os = "nto",
 +            target_os = "qnx",
          )
      ) => {
          uid!(libc::uid_t, std::str::FromStr);
 diff --git a/src/common/system.rs b/src/common/system.rs
-index fb6ade02..7807ed83 100644
+index fb6ade02..a2b18e13 100644
 --- a/src/common/system.rs
 +++ b/src/common/system.rs
-@@ -2467,6 +2467,7 @@ cfg_select! {
+@@ -2467,6 +2467,8 @@ cfg_select! {
              target_os = "android",
              target_os = "macos",
              target_os = "ios",
++            target_os = "nto",
 +            target_os = "qnx",
          )
      ) => {
          use libc::pid_t;
-@@ -2963,6 +2964,7 @@ pub fn get_current_pid() -> Result<Pid, Error> {
+@@ -2963,6 +2965,8 @@ pub fn get_current_pid() -> Result<Pid, Error> {
              target_os = "android",
              target_os = "macos",
              target_os = "ios",
++            target_os = "nto",
 +            target_os = "qnx",
          ) => {
              fn inner() -> Result<Pid, Error> {
                  unsafe { Ok(Pid(libc::getpid())) }
 diff --git a/src/lib.rs b/src/lib.rs
-index 6a95a8e4..39b9fd9b 100644
+index 6a95a8e4..a5abf583 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -48,7 +48,7 @@ cfg_select! {
+@@ -48,7 +48,8 @@ cfg_select! {
      any(
          target_os = "macos", target_os = "ios",
          target_os = "linux", target_os = "android",
 -        target_os = "freebsd", target_os = "netbsd") =>
-+        target_os = "freebsd", target_os = "netbsd", target_os = "qnx") =>
++        target_os = "freebsd", target_os = "netbsd",
++        target_os = "nto", target_os = "qnx") =>
      {
          mod unix;
          #[allow(unused_imports)]
 diff --git a/src/macros.rs b/src/macros.rs
-index d423e63c..f4b2e353 100644
+index d423e63c..877d7fca 100644
 --- a/src/macros.rs
 +++ b/src/macros.rs
 @@ -27,6 +27,7 @@ macro_rules! declare_signals {
          }
  
          #[inline]
-+        #[cfg_attr(target_os = "qnx", allow(dead_code))]
++        #[cfg_attr(any(target_os = "nto", target_os = "qnx"), allow(dead_code))]
          pub(crate) fn convert_signal(s: Signal) -> Option<$kind> {
              match s {
                  $(Signal::$signal => Some($map),)*
@@ -99,12 +120,12 @@ index d423e63c..f4b2e353 100644
          }
  
          #[inline]
-+        #[cfg_attr(target_os = "qnx", allow(dead_code))]
++        #[cfg_attr(any(target_os = "nto", target_os = "qnx"), allow(dead_code))]
          pub(crate) fn convert_signal(s: Signal) -> Option<$kind> {
              match s {
                  $(Signal::$signal => Some($map),)*
 diff --git a/src/unix/mod.rs b/src/unix/mod.rs
-index e289d745..a215e980 100644
+index e289d745..efffc76f 100644
 --- a/src/unix/mod.rs
 +++ b/src/unix/mod.rs
 @@ -12,12 +12,19 @@ cfg_select! {
@@ -119,7 +140,7 @@ index e289d745..a215e980 100644
          pub(crate) use libc::__errno_location as libc_errno;
 -        #[cfg(target_os = "android")]
 +    }
-+    target_os = "qnx" => {
++    any(target_os = "nto", target_os = "qnx") => {
 +        pub(crate) mod qnx;
 +        pub(crate) use qnx as sys;
 +
@@ -1614,14 +1635,14 @@ index 00000000..4ce936a9
 +        .map(str::to_owned)
 +}
 diff --git a/src/unix/utils.rs b/src/unix/utils.rs
-index 4f6ecde2..56c5c043 100644
+index 4f6ecde2..40e443a8 100644
 --- a/src/unix/utils.rs
 +++ b/src/unix/utils.rs
 @@ -42,6 +42,7 @@ pub(crate) fn cstr_to_rust_with_size(
          all(target_os = "macos", feature = "apple-sandbox",)
      ))
  ))]
-+#[cfg_attr(target_os = "qnx", allow(dead_code))]
++#[cfg_attr(any(target_os = "nto", target_os = "qnx"), allow(dead_code))]
  pub(crate) fn wait_process(pid: crate::Pid) -> Option<std::process::ExitStatus> {
      use std::os::unix::process::ExitStatusExt;
  
