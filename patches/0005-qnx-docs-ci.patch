@@ -1,7 +1,7 @@
-From bf49286e3af0fa54d9e60272240f00744ebf1726 Mon Sep 17 00:00:00 2001
+From 480182d8cc33984c25589a7be34918470fd18ab0 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:17:35 +0000
-Subject: [PATCH] qnx: add documentation and target checks
+Subject: [PATCH 5/5] qnx: add documentation and target checks
 
 ---
  .github/workflows/CI.yml | 15 +++++++++++++++
@@ -78,5 +78,5 @@ index 5d700eb6..e4bb087a 100644
  
  You can still compile and use `sysinfo` on non-supported OSes, it'll simply do nothing.
 -- 
-2.56.1
+2.43.0
 

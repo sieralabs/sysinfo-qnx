@@ -2,4 +2,8 @@
 /evidence/*.png
 /evidence/*.mp4
 /target/
+/qtop/target/
+/probe/probe-x86_64
+/probe/probe-static-aarch64.s
 *.log
+!/evidence/*.log

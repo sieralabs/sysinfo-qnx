@@ -1,7 +1,7 @@
-From b041e67586b18f606c624058f1d5d19c85afcc4e Mon Sep 17 00:00:00 2001
+From 7b419fba56a43ff9bc55f96a632256cdddde4147 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 07:04:25 +0000
-Subject: [PATCH] qnx: add process backend
+Subject: [PATCH 3/5] qnx: add process backend
 
 Implement process enumeration and refresh through /proc ctl devctl commands, executable and command-line readers, vmstat memory parsing, CPU deltas, process status mapping, process-local thread IDs, signal delivery, and QNX process tests.
 ---
@@ -1047,5 +1047,5 @@ index 00000000..0c40f818
 +    );
 +}
 -- 
-2.56.1
+2.43.0
 

@@ -1,0 +1,83 @@
+   Compiling sysinfo v0.40.5 (/home/cucu/.gemini/antigravity/scratch/sysinfo-qnx/build/sysinfo)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.63s
+     Running unittests src/lib.rs (target/x86_64-pc-qnx/debug/build/sysinfo/3209cf939383ace9/out/sysinfo-3209cf939383ace9)
+QNX_HOST=/home/cucu/qnx800/host/linux/x86_64
+QNX_TARGET=/home/cucu/qnx800/target/qnx
+MAKEFLAGS=-I/home/cucu/qnx800/target/qnx/usr/include
+
+running 58 tests
+test common::component::tests::test_components_mac_m1 ... ok
+test common::disk::tests::check_disk_refresh_kind ... ok
+test common::disk::tests::check_if_disks_is_send ... ok
+test common::network::tests::check_display_impl_ip_network_ipv4 ... ok
+test common::network::tests::check_display_impl_ip_network_ipv6 ... ok
+test common::network::tests::check_display_impl_mac_address ... ok
+test common::network::tests::check_ip_network_conversions ... ok
+test common::network::tests::check_mac_address_conversions ... ok
+test common::network::tests::check_ip_networks ... ok
+test common::network::tests::check_mac_address_is_unspecified_false ... ok
+test common::network::tests::check_mac_address_is_unspecified_true ... ok
+test common::system::test::check_cpu_arch ... ok
+test common::system::test::check_cpus_number ... ok
+test common::system::test::check_display_impl_process_status ... ok
+test common::system::test::check_host_name ... ok
+test common::system::test::check_memory_usage ... ok
+test common::system::test::check_nb_supported_signals ... ok
+test common::system::test::check_pid_from_impls ... ok
+test common::system::test::check_refresh_process_return_value ... ok
+test common::system::test::check_cpu_frequency ... ok
+test common::system::test::check_system_implemented_traits ... ok
+test common::system::test::check_system_info ... ok
+test common::user::tests::check_groups ... ok
+test common::user::tests::check_list ... ok
+test common::user::tests::check_uid_gid_from_impls ... ok
+test common::system::test::check_process_memory_usage ... ok
+test test::check_macro_types ... ok
+test test::check_macro_types2 ... ok
+test test::check_all_process_uids_resolvable ... FAILED
+test test::ensure_is_supported_is_set_correctly ... ok
+test test::test_send_and_sync ... ok
+test unix::groups::tests::get_groups_ignores_stale_eintr ... ok
+test unix::network_helper::tests::ip_mask_enum_ipv4 ... ok
+test unix::network_helper::tests::ip_mask_enum_ipv4_invalid ... ok
+test common::system::test::check_refresh_process_update ... ok
+test test::check_uid_gid ... ok
+test unix::network_helper::tests::ip_mask_enum_ipv6 ... ok
+test unix::network_helper::tests::ip_mask_enum_ipv6_invalid ... ok
+test unix::network_helper::tests::ipv4_mask ... ok
+test unix::network_helper::tests::ipv4_mask_another ... ok
+test unix::network_helper::tests::ipv6_mask ... ok
+test unix::network_helper::tests::ipv6_mask_invalid ... ok
+test unix::network_helper::tests::v4_mask_to_prefix_invalid ... ok
+test unix::qnx::process::tests::cmdline_handles_missing_final_nul_and_empty_input ... ok
+test unix::qnx::process::tests::cmdline_preserves_empty_arguments ... ok
+test unix::qnx::process::tests::cmdline_removes_only_the_final_nul ... ok
+test unix::qnx::qnx_layout_tests::data_offsets_match_probe ... ok
+test unix::qnx::qnx_layout_tests::devctl_commands_match_probe ... ok
+test unix::qnx::qnx_layout_tests::libc_layouts_match_qnx_probe_expectations ... ok
+test unix::qnx::qnx_layout_tests::procfs_info_layout_matches_probe ... ok
+test unix::qnx::qnx_layout_tests::procfs_status_layout_matches_probe ... ok
+test unix::qnx::qnx_live_tests::getifaddrs_lists_loopback ... ok
+test unix::qnx::qnx_live_tests::proc_self_address_space_is_readable ... ok
+test unix::qnx::qnx_live_tests::statvfs_root_is_live ... ok
+test unix::users::tests::test_get_group_name ... ok
+test unix::qnx::qnx_live_tests::proc_info_for_self_is_live ... ok
+test unix::qnx::qnx_live_tests::idle_thread_time_is_live ... ok
+test common::system::test::check_cpu_usage ... ok
+
+failures:
+
+---- test::check_all_process_uids_resolvable stdout ----
+
+thread 'test::check_all_process_uids_resolvable' (5) panicked at src/lib.rs:318:17:
+No UID Uid(20) found
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    test::check_all_process_uids_resolvable
+
+test result: FAILED. 57 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+error: test failed, to rerun pass `--lib`
+target test exit code: 101
