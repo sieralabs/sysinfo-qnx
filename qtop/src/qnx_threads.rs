@@ -33,7 +33,7 @@ mod qnx {
     // QNX 8.0 64-bit debug_thread_t layout derived from the public ABI. Lane A
     // owns the canonical definitions; update these constants if its on-target
     // probe disagrees. The devctl command encodes the procfs_status size.
-    const PROCFS_STATUS_SIZE: usize = 272;
+    const PROCFS_STATUS_SIZE: usize = 280;
     const OFF_TID: usize = 4;
     const OFF_PRIORITY: usize = 56;
     const OFF_POLICY: usize = 58;
