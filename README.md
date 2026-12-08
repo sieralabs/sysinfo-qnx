@@ -1,5 +1,7 @@
 [![sysinfo for QNX 8.0 — Live Rust Crate & qtop Demo](https://img.youtube.com/vi/ufOv-z_KjE0/maxresdefault.jpg)](https://www.youtube.com/watch?v=ufOv-z_KjE0)
 
+<p align="center"><a href="https://www.youtube.com/watch?v=ufOv-z_KjE0">▶ Watch the 1:59 demo</a></p>
+
 <div align="center">
 
 # sysinfo for QNX 8.0 — by SIERA Labs
@@ -237,7 +239,7 @@ sysinfo-qnx/
 │   ├── BUILD-PLAN.md           # Full agent-ready porting & verification spec
 │   ├── CODELAB.md              # Step-by-step QNX Rust + QEMU walkthrough
 │   ├── QNX-NOTES.md            # QNX 8.0 /proc, devctl, syspage & io-sock notes
-│   ├── banner.png              # Project hero banner
+│   ├── banner.png              # Banner artwork (README banner is the demo video)
 │   └── qtop-live.png           # Live QEMU QNX 8.0 split-screen capture
 ├── evidence/
 │   ├── test-x86_64.log         # Raw on-target test execution log
