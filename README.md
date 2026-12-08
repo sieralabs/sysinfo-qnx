@@ -1,4 +1,4 @@
-[![sysinfo for QNX 8.0 — watch the demo](docs/banner.png)](https://www.youtube.com/watch?v=ufOv-z_KjE0)
+[![sysinfo for QNX 8.0 — Live Rust Crate & qtop Demo](https://img.youtube.com/vi/ufOv-z_KjE0/maxresdefault.jpg)](https://www.youtube.com/watch?v=ufOv-z_KjE0)
 
 <div align="center">
 
@@ -139,12 +139,6 @@ flowchart TD
 ## qtop Live Demo
 
 `qtop` (`qtop/src/main.rs` + `qtop/src/qnx_threads.rs`) is an 80-column real-time QNX system monitor CLI built directly on `sysinfo::System`, `Disks`, and `Networks`, paired with `qnx-demo-busy` (`SCHED_FIFO` priority `20` spin workload) to prove live core and thread attribution inside QEMU KVM QNX 8.0 (`4` vCPUs, `2 GiB` RAM):
-
-### Demo video (1:59)
-
-[![sysinfo for QNX 8.0 — Live Rust Crate & qtop Demo](https://img.youtube.com/vi/ufOv-z_KjE0/maxresdefault.jpg)](https://www.youtube.com/watch?v=ufOv-z_KjE0)
-
-> *Watch the 1:59 demo: live QNX 8.0 QEMU boot, SSH in with visible typing, ABI probe, `qtop` idle → CPU spike (split-screen), on-target tests, and upstream PR #1841 — https://www.youtube.com/watch?v=ufOv-z_KjE0*
 
 ![qtop Live Split-Screen Telemetry on QNX 8.0](docs/qtop-live.png)
 
