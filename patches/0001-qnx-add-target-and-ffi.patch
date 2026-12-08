@@ -1,7 +1,7 @@
-From b762f7d83f797058f54d03e163e41d9821e466f5 Mon Sep 17 00:00:00 2001
+From 1df767a90c50d6eb49de07fc1937a27fca5015ea Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:16:16 +0000
-Subject: [PATCH] qnx: add target wiring, FFI, and backend shell
+Subject: [PATCH 1/5] qnx: add target wiring, FFI, and backend shell
 
 ---
  Cargo.toml                       |   5 +
@@ -342,7 +342,7 @@ index 00000000..82250065
 +}
 diff --git a/src/unix/qnx/ffi.rs b/src/unix/qnx/ffi.rs
 new file mode 100644
-index 00000000..608672c6
+index 00000000..a7d435c6
 --- /dev/null
 +++ b/src/unix/qnx/ffi.rs
 @@ -0,0 +1,391 @@
@@ -695,9 +695,9 @@ index 00000000..608672c6
 +#[cfg(target_arch = "x86_64")]
 +pub(crate) mod probe {
 +    pub(crate) const PROC_SUBCMD_PROCFS: u32 = 0;
-+    pub(crate) const PROCFS_STATUS_SIZE: usize = 272;
-+    pub(crate) const OFF_STATUS_START_TIME: usize = 160;
-+    pub(crate) const OFF_STATUS_SUTIME: usize = 168;
++    pub(crate) const PROCFS_STATUS_SIZE: usize = 280;
++    pub(crate) const OFF_STATUS_START_TIME: usize = 168;
++    pub(crate) const OFF_STATUS_SUTIME: usize = 176;
 +    pub(crate) const OFF_IFI_MTU: usize = 8;
 +    pub(crate) const OFF_IFI_LINK_STATE: usize = 4;
 +    pub(crate) const OFF_IFI_IBYTES: usize = 64;
@@ -711,16 +711,16 @@ index 00000000..608672c6
 +    pub(crate) const OFF_ASINFO_END: usize = 8;
 +    pub(crate) const OFF_ASINFO_NAME: usize = 18;
 +    pub(crate) const OFF_CPUINFO_SPEED: usize = 4;
-+    pub(crate) const OFF_CPUINFO_SMP_HWCOREID: usize = 12;
++    pub(crate) const OFF_CPUINFO_SMP_HWCOREID: usize = 16;
 +    pub(crate) const OFF_CPUINFO_NAME: usize = 28;
 +}
 +
 +#[cfg(target_arch = "aarch64")]
 +pub(crate) mod probe {
 +    pub(crate) const PROC_SUBCMD_PROCFS: u32 = 0;
-+    pub(crate) const PROCFS_STATUS_SIZE: usize = 272;
-+    pub(crate) const OFF_STATUS_START_TIME: usize = 160;
-+    pub(crate) const OFF_STATUS_SUTIME: usize = 168;
++    pub(crate) const PROCFS_STATUS_SIZE: usize = 280;
++    pub(crate) const OFF_STATUS_START_TIME: usize = 168;
++    pub(crate) const OFF_STATUS_SUTIME: usize = 176;
 +    pub(crate) const OFF_IFI_MTU: usize = 8;
 +    pub(crate) const OFF_IFI_LINK_STATE: usize = 4;
 +    pub(crate) const OFF_IFI_IBYTES: usize = 64;
@@ -734,7 +734,7 @@ index 00000000..608672c6
 +    pub(crate) const OFF_ASINFO_END: usize = 8;
 +    pub(crate) const OFF_ASINFO_NAME: usize = 18;
 +    pub(crate) const OFF_CPUINFO_SPEED: usize = 4;
-+    pub(crate) const OFF_CPUINFO_SMP_HWCOREID: usize = 12;
++    pub(crate) const OFF_CPUINFO_SMP_HWCOREID: usize = 16;
 +    pub(crate) const OFF_CPUINFO_NAME: usize = 28;
 +}
 diff --git a/src/unix/qnx/mod.rs b/src/unix/qnx/mod.rs
@@ -1381,7 +1381,7 @@ index 00000000..cf8b0386
 +}
 diff --git a/src/unix/qnx/tests/qnx_layout.rs b/src/unix/qnx/tests/qnx_layout.rs
 new file mode 100644
-index 00000000..c4791872
+index 00000000..e698a6b9
 --- /dev/null
 +++ b/src/unix/qnx/tests/qnx_layout.rs
 @@ -0,0 +1,58 @@
@@ -1410,8 +1410,8 @@ index 00000000..c4791872
 +#[test]
 +fn procfs_status_layout_matches_probe() {
 +    assert_eq!(size_of::<ProcfsStatus>(), ffi::probe::PROCFS_STATUS_SIZE);
-+    assert_eq!(ffi::probe::OFF_STATUS_START_TIME, 160);
-+    assert_eq!(ffi::probe::OFF_STATUS_SUTIME, 168);
++    assert_eq!(ffi::probe::OFF_STATUS_START_TIME, 168);
++    assert_eq!(ffi::probe::OFF_STATUS_SUTIME, 176);
 +    let status = ProcfsStatus::new(7);
 +    assert_eq!(status.tid(), 7);
 +}
@@ -1419,7 +1419,7 @@ index 00000000..c4791872
 +#[test]
 +fn devctl_commands_match_probe() {
 +    assert_eq!(DCMD_PROC_INFO, 0x4110_0801u32 as libc::c_int);
-+    assert_eq!(DCMD_PROC_TIDSTATUS, 0xC110_0807u32 as libc::c_int);
++    assert_eq!(DCMD_PROC_TIDSTATUS, 0xC118_0807u32 as libc::c_int);
 +}
 +
 +#[test]
@@ -1647,5 +1647,5 @@ index 4f6ecde2..40e443a8 100644
      use std::os::unix::process::ExitStatusExt;
  
 -- 
-2.56.1
+2.43.0
 

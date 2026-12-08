@@ -51,7 +51,7 @@ Safety-critical robotics, automotive ECUs, medical systems, and industrial contr
 | **Ecosystem Leverage** | Stuck in one app repo | Blocked on QNX | **Submitted upstream**: [PR #1841](https://github.com/GuillaumeGomez/sysinfo/pull/1841) (`+3,050 / -19` across 25 files) |
 
 > [!NOTE]
-> Rust's Neutrino target sets `target_os = "nto"` (not `"qnx"`). Every platform `cfg` in this backend gates cleanly on `target_os = "nto"` so `-D warnings` (`unexpected_cfgs`) passes on every non-QNX CI target.
+> QNX SDP 7.x targets set `target_os = "nto"`, while QNX SDP 8.0 targets (`x86_64-pc-qnx`, `aarch64-unknown-qnx`) set `target_os = "qnx"`. Platform `cfg`s in this backend gate on both values (`any(target_os = "nto", target_os = "qnx")`) so `-D warnings` (`unexpected_cfgs`) passes cleanly on every non-QNX CI target.
 
 ## What This Port Ships
 
@@ -76,7 +76,7 @@ Every public `sysinfo` abstraction routes through `src/unix/qnx/mod.rs` to pure-
 ```mermaid
 flowchart LR
   Caller["Rust Caller / qtop CLI (qtop/src/main.rs)"] --> API["sysinfo 0.40.5 Public API (System, Disks, Networks)"]
-  API --> Mod["src/unix/qnx/mod.rs (target_os = &quot;nto&quot;)"]
+  API --> Mod["src/unix/qnx/mod.rs (target_os = nto | qnx)"]
 
   Mod --> Sys["system.rs + cpu.rs"]
   Mod --> Proc["process.rs"]
@@ -89,7 +89,7 @@ flowchart LR
   Sys -->|"clock_gettime + uname"| Kernel["QNX Neutrino Kernel"]
 
   Proc -->|"DCMD_PROC_INFO / TIDSTATUS"| ProcCtl["/proc/&lt;pid&gt;/ctl"]
-  Proc -->|"/proc/&lt;pid&gt;/vmstat + /as"| ProcMem["Process RSS, VSZ, Exe &amp; Argv"]
+  Proc -->|"/proc/&lt;pid&gt;/exefile + cmdline + vmstat"| ProcMem["Exe, Argv, as_stats.rss &amp; map_size"]
 
   Disk -->|"statvfs() + /proc mount scan"| VFS["Mounted Filesystems"]
   Net -->|"getifaddrs() + IfDataOffsets"| IoSock["io-sock Interfaces (RX/TX, MAC, Link)"]
@@ -101,7 +101,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **System & Memory** | [`system.rs`](patches/0002-qnx-system-memory-cpu.patch) (`377` LOC) | `total_memory()` from system-page `asinfo` (fallback `sysconf`), `free_memory()` from `/proc`, `boot_time()` from `syspage.qtime.boot_time`, `uptime()` from `CLOCK_MONOTONIC`, OS/host from `uname()`. Returns `0` swap and `0.0` `load_average()` (QNX has no Unix loadavg/swap counters). |
 | **CPU & Cores** | [`cpu.rs`](patches/0002-qnx-system-memory-cpu.patch) (`237` LOC) | Per-core & global utilization measured from `procnto` (`pid 1`) idle threads (`tid = cpu + 1`) via `DCMD_PROC_TIDSTATUS`; core brand & nominal frequency read from `syspage.cpuinfo_array` & `syspage_strings`. |
-| **Processes** | [`process.rs`](patches/0003-qnx-processes.patch) (`707` LOC) | Enumerates `/proc/<pid>/ctl` (`DCMD_PROC_INFO` + `DCMD_PROC_TIDSTATUS`), parses `rss_pages` / `map_size_pages` from `/proc/<pid>/vmstat`, reads exe/argv from `/proc/<pid>/as`, maps thread states & process signals (`SUPPORTED_SIGNALS`). |
+| **Processes** | [`process.rs`](patches/0003-qnx-processes.patch) (`707` LOC) | Enumerates `/proc/<pid>/ctl` (`DCMD_PROC_INFO` + `DCMD_PROC_TIDSTATUS`), reads executable path from `/proc/<pid>/exefile`, arguments from `/proc/<pid>/cmdline`, `as_stats.rss` / `as_stats.map_size` from `/proc/<pid>/vmstat`, and maps thread states & process signals (`SUPPORTED_SIGNALS`). |
 | **Disks** | [`disk.rs`](patches/0004-qnx-disks-networks.patch) (`376` LOC) | Discovers mounts, queries blocks & flags via `libc::statvfs()`, distinguishes `DiskKind::Network` vs `DiskKind::Unknown(-1)`. |
 | **Networks** | [`network.rs`](patches/0004-qnx-disks-networks.patch) (`279` LOC) | Enumerates `getifaddrs()`, extracts MACs, IPs, operational state (`LINK_STATE_UP = 2`), and RX/TX byte/packet/error counters via `IfDataOffsets`. |
 | **Components / SMBIOS / GPU** | `component.rs`, `motherboard.rs`, `product.rs` | Explicitly return `None` / `Err(Error::Unsupported)` — generic cross-board SMBIOS/hwmon sysfs interfaces do not exist in standard QNX 8.0 Neutrino. |
@@ -145,14 +145,22 @@ flowchart TD
 > *Captured live inside QNX 8.0 QEMU KVM (`172.31.1.11`): right pane runs `qnx-demo-busy 8` over SSH while left pane `qtop` updates every `1s` showing per-core CPU spike, `qnx-demo-busy` process CPU, and `PRI 20 FIFO RUNNING` thread attribution.*
 
 ```bash
-# Build qtop and workload generator (after ./scripts/fetch-upstream.sh)
+# Build qtop and workload generator on host (after ./scripts/fetch-upstream.sh)
 . ./qnx/env.sh
 cargo build --release --manifest-path qtop/Cargo.toml --target x86_64-pc-qnx
 
-# Run on live QNX 8.0 target
-qtop             # live 1 Hz loop (CPU, cores, RAM, top processes, disks, net, QNX threads)
-qtop --once      # single 80-column snapshot
-qtop --help      # CLI usage
+# Stage binaries onto the QNX target (/data/tmp, matching $QNX_REMOTE_DIR in docs/CODELAB.md)
+scp -i "$QNX_SSH_KEY" -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" \
+  qtop/target/x86_64-pc-qnx/release/qtop \
+  qtop/target/x86_64-pc-qnx/release/qnx-demo-busy \
+  "$QNX_USER@$QNX_TARGET_IP:$QNX_REMOTE_DIR/"
+
+# Or run a single shot directly via the runner, or interactively over SSH on target:
+./qnx/run-on-target.sh qtop/target/x86_64-pc-qnx/release/qtop --once
+# Inside target shell (/data/tmp/qtop):
+/data/tmp/qtop             # live 1 Hz loop (CPU, cores, RAM, top processes, disks, net, QNX threads)
+/data/tmp/qtop --once      # single 80-column snapshot
+/data/tmp/qtop --help      # CLI usage
 ```
 
 ---
@@ -163,9 +171,9 @@ All upstream changes live cleanly as a 5-patch git series on top of pinned `Guil
 
 | Patch File | Scope | Diff Summary |
 | :--- | :--- | :--- |
-| [`patches/0001-qnx-add-target-and-ffi.patch`](patches/0001-qnx-add-target-and-ffi.patch) | Target wiring (`target_os = "nto"`), `ffi.rs`, layout & live smoke tests | `20` files (`+1,426 / -3`) |
+| [`patches/0001-qnx-add-target-and-ffi.patch`](patches/0001-qnx-add-target-and-ffi.patch) | Target wiring (`nto` \| `qnx`), `ffi.rs`, layout & live smoke tests | `20` files (`+1,426 / -3`) |
 | [`patches/0002-qnx-system-memory-cpu.patch`](patches/0002-qnx-system-memory-cpu.patch) | `system.rs` (`syspage`/memory/boot/uptime) & `cpu.rs` (`procnto` idle threads) | `2` files (`+418 / -82`) |
-| [`patches/0003-qnx-processes.patch`](patches/0003-qnx-processes.patch) | `process.rs` (`/proc` devctls, `vmstat`, `/as` exe/argv, signals) + `tests/qnx_process.rs` | `4` files (`+799 / -42`) |
+| [`patches/0003-qnx-processes.patch`](patches/0003-qnx-processes.patch) | `process.rs` (`/proc` devctls, `vmstat`, `exefile`, `cmdline`, signals) + `tests/qnx_process.rs` | `4` files (`+799 / -42`) |
 | [`patches/0004-qnx-disks-networks.patch`](patches/0004-qnx-disks-networks.patch) | `disk.rs` (`statvfs`) & `network.rs` (`getifaddrs` + `io-sock` counters) | `3` files (`+607 / -46`) |
 | [`patches/0005-qnx-docs-ci.patch`](patches/0005-qnx-docs-ci.patch) | Upstream `CHANGELOG.md`, `Cargo.toml`, `README.md`, CI workflow | `4` files (`+23 / -1`) |
 
@@ -204,11 +212,10 @@ cargo test --target x86_64-pc-qnx --test cpu --test network --test qnx_process
 # -> network.rs:     2 passed; 0 failed
 # -> qnx_process.rs: 4 passed; 0 failed
 
-# Full integration + unit target runner (see evidence/test-x86_64.log):
-./scripts/test-on-target.sh
-
-# Side-by-side QNX native tools (uname, pidin, hogs, df, ifconfig) vs qtop --once (see evidence/truth-checks.txt):
-./scripts/record-evidence.sh
+# Return to repo root before running target/evidence scripts (stage qtop in $QNX_REMOTE_DIR first):
+cd ../..
+./scripts/test-on-target.sh    # -> evidence/test-x86_64.log
+./scripts/record-evidence.sh   # -> evidence/truth-checks.txt
 ```
 
 > [!IMPORTANT]

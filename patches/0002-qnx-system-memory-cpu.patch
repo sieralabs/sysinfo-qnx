@@ -1,7 +1,7 @@
-From a53bec14c4849c034aac1eb7b3ca7f6a5c9e0e41 Mon Sep 17 00:00:00 2001
+From 1ed34da4dce1f04e4058d5d04206888dbf2d14a1 Mon Sep 17 00:00:00 2001
 From: 0xcuy <0xcuy@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:36:08 +0000
-Subject: [PATCH] qnx: add system memory and CPU backends
+Subject: [PATCH 2/5] qnx: add system memory and CPU backends
 
 ---
  src/unix/qnx/cpu.rs    | 224 ++++++++++++++++++++++++++++++++-
@@ -678,5 +678,5 @@ index cf8b0386..dd447dae 100644
 -        .map(str::to_owned)
  }
 -- 
-2.56.1
+2.43.0
 
