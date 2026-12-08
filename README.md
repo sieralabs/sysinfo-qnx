@@ -149,18 +149,21 @@ flowchart TD
 . ./qnx/env.sh
 cargo build --release --manifest-path qtop/Cargo.toml --target x86_64-pc-qnx
 
-# Stage binaries onto the QNX target (/data/tmp, matching $QNX_REMOTE_DIR in docs/CODELAB.md)
+# Stage qtop into $QNX_REMOTE_DIR and qnx-demo-busy into $QNX_REMOTE_DIR/qtop-demo
+# (keeping qnx-demo-busy out of /data/tmp/qnx-demo-busy so qnx/post_start.custom won't auto-start it on boot; see docs/CODELAB.md)
+TARGET="${QNX_SSH_TARGET:-$QNX_USER@$QNX_TARGET_IP}"
+ssh -i "$QNX_SSH_KEY" -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" "$TARGET" "mkdir -p \"$QNX_REMOTE_DIR/qtop-demo\""
 scp -i "$QNX_SSH_KEY" -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" \
-  qtop/target/x86_64-pc-qnx/release/qtop \
-  qtop/target/x86_64-pc-qnx/release/qnx-demo-busy \
-  "$QNX_USER@$QNX_TARGET_IP:$QNX_REMOTE_DIR/"
+  qtop/target/x86_64-pc-qnx/release/qtop "$TARGET:$QNX_REMOTE_DIR/qtop"
+scp -i "$QNX_SSH_KEY" -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" \
+  qtop/target/x86_64-pc-qnx/release/qnx-demo-busy "$TARGET:$QNX_REMOTE_DIR/qtop-demo/qnx-demo-busy"
 
 # Or run a single shot directly via the runner, or interactively over SSH on target:
 ./qnx/run-on-target.sh qtop/target/x86_64-pc-qnx/release/qtop --once
-# Inside target shell (/data/tmp/qtop):
-/data/tmp/qtop             # live 1 Hz loop (CPU, cores, RAM, top processes, disks, net, QNX threads)
-/data/tmp/qtop --once      # single 80-column snapshot
-/data/tmp/qtop --help      # CLI usage
+# Over SSH / inside target shell (using $QNX_REMOTE_DIR):
+ssh -i "$QNX_SSH_KEY" -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" "$TARGET" "$QNX_REMOTE_DIR/qtop"         # live 1 Hz loop
+ssh -i "$QNX_SSH_KEY" -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" "$TARGET" "$QNX_REMOTE_DIR/qtop --once"  # single 80-col snapshot
+ssh -i "$QNX_SSH_KEY" -o UserKnownHostsFile="$QNX_SSH_KNOWN_HOSTS" "$TARGET" "$QNX_REMOTE_DIR/qtop --help"  # CLI usage
 ```
 
 ---
